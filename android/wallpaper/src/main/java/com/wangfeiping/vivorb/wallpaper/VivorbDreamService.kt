@@ -1,5 +1,6 @@
 package com.wangfeiping.vivorb.wallpaper
 
+import android.content.pm.ActivityInfo
 import android.service.dreams.DreamService
 import android.util.Log
 import android.view.SurfaceHolder
@@ -12,7 +13,7 @@ import com.wangfeiping.vivorb.core.stageHost
 class VivorbDreamService : DreamService() {
     private val system get() = (application as WallpaperSystem.Owner).wallpaperSystem
     private var stage: StageView? = null
-    private var video: ClipPlayer? = null
+    private var video: SurfacePlayer? = null
     private var dreaming = false
     private var closed = false
 
@@ -20,16 +21,19 @@ class VivorbDreamService : DreamService() {
         super.onAttachedToWindow()
         isInteractive = true
         isFullscreen = true
-        val clip = system.clip
-        if (system.config.mode == WallpaperConfig.Mode.VIDEO && clip != null) {
+        if (system.config.mode == WallpaperConfig.Mode.LAYERS) {
+            // 立体图层要倾斜着手机看，不能跟着转成横屏
+            window.attributes = window.attributes.apply { screenOrientation = ActivityInfo.SCREEN_ORIENTATION_LOCKED }
+        }
+        if (system.playsOnSurface) {
             setContentView(SurfaceView(this).apply {
                 holder.addCallback(object : SurfaceHolder.Callback {
                     override fun surfaceCreated(h: SurfaceHolder) {
                         // 各版本系统里 Surface 就绪和 onDreamingStarted 的先后不一定
                         try {
-                            video = ClipPlayer(clip.file, h.surface, ::showStage).also { it.setPlaying(dreaming) }
+                            video = system.openPlayer(h.surface, ::showStage).also { it.setPlaying(dreaming) }
                         } catch (e: Exception) {
-                            Log.e("Whale", "屏保视频打不开，改为实时渲染", e)
+                            Log.e("Whale", "屏保的视频或立体图层打不开，改为实时渲染", e)
                             post { showStage() }
                         }
                     }
@@ -42,7 +46,7 @@ class VivorbDreamService : DreamService() {
         }
     }
 
-    /** 实时渲染；录好的视频放不了时也用它，免得屏保一直黑屏。 */
+    /** 实时渲染；录好的视频或立体图层放不了时也用它，免得屏保一直黑屏。 */
     private fun showStage() {
         if (stage != null || closed) return
         video?.close(); video = null

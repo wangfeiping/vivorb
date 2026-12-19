@@ -6,7 +6,7 @@ import android.util.Log
 import android.view.MotionEvent
 import android.view.SurfaceHolder
 
-/** 桌面 / 锁屏动态壁纸：按设置实时渲染舞台，或循环播放录好的视频。 */
+/** 桌面 / 锁屏动态壁纸：按设置实时渲染舞台、循环播放录好的视频，或显示随手机倾斜错开的立体图层。 */
 class VivorbWallpaperService : WallpaperService() {
     private val system get() = (application as WallpaperSystem.Owner).wallpaperSystem
 
@@ -14,7 +14,7 @@ class VivorbWallpaperService : WallpaperService() {
 
     private inner class VivorbEngine : Engine() {
         private var live: VirtualStage? = null
-        private var video: ClipPlayer? = null
+        private var video: SurfacePlayer? = null
         private var holder: SurfaceHolder? = null
         private var width = 0
         private var height = 0
@@ -54,10 +54,9 @@ class VivorbWallpaperService : WallpaperService() {
         private fun restart() {
             stop()
             val holder = holder ?: return
-            val clip = system.clip
             try {
-                if (system.config.mode == WallpaperConfig.Mode.VIDEO && clip != null && !videoFailed) {
-                    video = ClipPlayer(clip.file, holder.surface) { videoFailed = true; restart() }    // 放不了就改为实时渲染
+                if (system.playsOnSurface && !videoFailed) {
+                    video = system.openPlayer(holder.surface) { videoFailed = true; restart() }    // 放不了就改为实时渲染
                 } else {
                     live = VirtualStage(this@VivorbWallpaperService, holder.surface, width, height, densityDpi()).also {
                         it.stage.onCrash = { if (++crashes <= 3) restart() }
@@ -79,6 +78,7 @@ class VivorbWallpaperService : WallpaperService() {
             // 省电模式下降到 15 帧
             val saver = getSystemService(PowerManager::class.java).isPowerSaveMode
             live?.stage?.setPlaying(isVisible, if (saver) 15 else 30)
+            (video as? LayerPlayer)?.setHalfRate(saver)
             video?.setPlaying(isVisible)
         }
 

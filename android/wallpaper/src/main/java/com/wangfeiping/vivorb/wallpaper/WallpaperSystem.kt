@@ -14,6 +14,7 @@ import android.provider.MediaStore
 import android.provider.Settings
 import android.util.DisplayMetrics
 import android.view.Display
+import android.view.Surface
 import com.wangfeiping.vivorb.core.PreferencesStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -27,7 +28,7 @@ import java.io.File
  * 默认 6:00；游戏里也用这个设置，见 whale.html 的 breachVariant）。
  */
 data class WallpaperConfig(val scene: String, val mode: Mode, val breachTime: Int = DEFAULT_BREACH_TIME) {
-    enum class Mode(val id: String) { LIVE("live"), VIDEO("video") }
+    enum class Mode(val id: String) { LIVE("live"), VIDEO("video"), LAYERS("layers") }
 
     fun toMap() = mapOf("scene" to scene, "mode" to mode.id, "breachTime" to breachTime)
 
@@ -86,6 +87,16 @@ class WallpaperSystem(context: Context, private val hdAllowed: () -> Boolean) {
                 }
             }
         }
+
+    /** 现在的播放方式不用实时渲染：用 [openPlayer] 播放。 */
+    val playsOnSurface get() = when (config.mode) {
+        WallpaperConfig.Mode.LIVE -> false
+        WallpaperConfig.Mode.VIDEO -> clip != null
+        WallpaperConfig.Mode.LAYERS -> true
+    }
+
+    fun openPlayer(surface: Surface, onError: () -> Unit): SurfacePlayer =
+        if (config.mode == WallpaperConfig.Mode.LAYERS) LayerPlayer(app, surface, onError) else ClipPlayer(clipFile, surface, onError)
 
     val installed get() = WallpaperManager.getInstance(app).wallpaperInfo?.component == component
     val hd get() = hdAllowed()

@@ -275,8 +275,12 @@ async function startGame() {
     }) }, text);
     return [h('h2', {}, '壁纸和屏保'),
       h('h3', {}, '画面'), sceneButtons(F.allowedScene(s.config.scene, perks).id, (scene) => configure({ scene })),
-      h('h3', {}, '播放方式'), h('div', { class: 'chips' }, mode('live', '实时渲染'), mode('video', '录制的视频')),
-      h('p', {}, s.config.mode === 'live' ? '可以拖动转镜头，双击放出鱼群；较耗电，省电模式下自动降低帧率。' : '循环播放录好的视频，省电，但不能互动。'),
+      h('h3', {}, '播放方式'), h('div', { class: 'chips' }, mode('live', '实时渲染'), mode('video', '录制的视频'), mode('layers', '立体图层')),
+      h('p', {}, {
+        live: '可以拖动转镜头，双击放出鱼群；较耗电，省电模式下自动降低帧率。',
+        video: '循环播放录好的视频，省电，但不能互动。',
+        layers: '测试版：三层沙丁鱼随手机倾斜前后错开，比实时渲染省电。画面是固定的，不受上面的场景影响。',
+      }[s.config.mode]),
       h('h3', {}, '完整跃身'),
       row('每天的时刻', '鲸鱼每 10 分钟跃身一次，每次高度、角度不同；每天这个时刻（手机时间）跳得最高最完整。游戏里也一样。',
         h('label', { class: 'time' }, h('input', { type: 'time', value: timeText(s.config.breachTime ?? whale.breachTime),
