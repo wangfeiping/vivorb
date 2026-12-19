@@ -8,7 +8,7 @@
 - **下载日期**：2026-12-16
 - **用途**：`env/ocean.js` 中的海面（`Water.js`）和从水下看到的海面底面
 
-## aialik-glaciers-panorama.jpg — 远处雪山与天空（海洋环境背景）
+## aialik-panorama.jpg、aialik-panorama-land.jpg、aialik-panorama-mask.jpg — 远处雪山与天空（海洋环境背景）
 
 - **原图**：「Pederson and Aialik Glaciers (9027082360).jpg」，Wikimedia Commons
   https://commons.wikimedia.org/wiki/File:Pederson_and_Aialik_Glaciers_(9027082360).jpg
@@ -25,26 +25,23 @@
 - **下载日期**：2026-12-16（原图 4608×3072，4,155,597 字节，SHA-1 2c5516048b80f6caacce0696cedbd332bf0f7ece，
   与 Commons 记录的 SHA-1 一致）
   https://upload.wikimedia.org/wikipedia/commons/6/68/Pederson_and_Aialik_Glaciers_%289027082360%29.jpg
-- **改动**（Python / Pillow）：
-  1. 绕画面中心逆时针转 0.45°，把略微倾斜的海岸线转平；
-  2. 裁出第 412–3712 列、第 1720–2480 行（3300×760），海岸线在第 700 行，下方的近处海面和沙滩裁掉；
-     左边去掉一座贴着画面边缘的陡峭山峰（镜像拼接时会变成一座对称的尖峰），从平缓的冰原开始；
-     右边在暗色的树林前截止；
-  3. 不缩放，JPEG 质量 90。
-  ```python
-  from PIL import Image
-  im = Image.open('Pederson_and_Aialik_Glaciers_(9027082360).jpg')
-  im = im.rotate(0.45, resample=Image.BICUBIC, center=(2304, 1536))
-  im = im.crop((412, 1720, 3712, 2480))
-  im.save('aialik-glaciers-panorama.jpg', quality=90, optimize=True)
-  ```
-  结果：3300×760，SHA-1 a4e7958630a77ab0c066e35f6ad9aecb00e207b4
-- **用法**：`env/ocean.js` 的 `_buildBackdrop()`（参数见 `PANO`）。照片是普通透视照片（不是 360°），
-  按透视关系贴在跟随相机的背景球上。裁出的宽度对应水平 51.9°（17 mm 镜头、APS-C 画幅宽 23.1 mm：
-  焦距 3391 像素），镜像/正向/镜像……逐份拼成朝 -X 的半圈雪山，
-  两端的山稍微变矮并隐入雾气；另一半没有山，只有天空和海平线；
-  照片里的天空换成按行平均的天空色（去掉镜头暗角造成的接缝），照片顶边附近的云逐渐换成平均天空，
-  照片顶边以上渐变到天顶。同一个背景也用来生成环境光照（PMREM）和海面倒影。
+- **改动**：
+  1. 项目作者在原图基础上编辑成一张 12288×3072 的连续全景（2026-12-20）：向两侧和上方扩展了画面，
+     山脉和云层完整，不再需要拼接；中间部分保持原图的清晰度。仓库里存为 `src/aialik-panorama-edited.jpg`
+     （尺寸不变，由 PNG 转成 JPEG 质量 93）；
+  2. `tools/build_panorama.py` 由它生成贴图：把海平线逐列拉平，裁掉下方的近处海面和沙滩；
+     抹平天空里编辑时留下的一道竖直明暗分界；左右两端和顶边渐变成共同的晴空，接到照片以外的天空时没有接缝。
+     输出整张背景（4096×833）、山脉一条（8192×458，同一张图的底部，细节都在这里，省显存）、
+     遮罩图（红 = 山，挡住日月星辰，昼夜调色时算地面；绿 = 云，挡住星星）。
+  `src/` 不打包进应用。
+- **用法**：`env/ocean.js` 的 `_buildBackdrop()`（参数见 `PANO`）。整张照片按柱面投影贴在跟随相机的背景球上，
+  不重复、不镜像，覆盖水平 204.7°（按原图镜头换算：焦距 3391 像素；编辑后的照片缩到 2576 宽时，1 像素 = 原图 4.7 像素），
+  照片正中朝 -X；其余方向是晴空和海平线，照片顶边以上渐变到天顶。
+  同一个背景也用来生成环境光照（PMREM，生成时把天空补亮）和海面倒影。
+
+## 已移除：aialik-glaciers-panorama.jpg
+
+2026-12-19 之前用的是从上面那张原图直接裁出的 3300×760 一条，镜像拼接成半圈雪山。
 
 ## 已移除：aialik-bay-panorama.jpg
 

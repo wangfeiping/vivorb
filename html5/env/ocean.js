@@ -18,7 +18,7 @@
 // 与起伏的水面相交的位置合成，水线随波浪起伏、随相机倾斜，并带一条水膜（暗线 + 亮边）。
 //
 // 资源：Water.js 与 textures/waternormals.jpg 来自 three.js（MIT）；
-// 远处雪山与天空为真实照片 textures/aialik-glaciers-panorama.jpg（阿拉斯加 Aialik Bay，美国国家公园管理局，公有领域，见 textures/README.md）。
+// 远处雪山与天空为真实照片 textures/aialik-panorama.jpg（阿拉斯加 Aialik Bay，美国国家公园管理局，公有领域，见 textures/README.md）。
 // 焦散、光束、浪花为程序生成。
 import * as THREE from 'three';
 import { Water } from 'three/addons/objects/Water.js';
@@ -44,12 +44,12 @@ function inverseACES(color, exposure) {          // 显示颜色（线性）→ 
   v.set(f(v.x), f(v.y), f(v.z)).applyMatrix3(ACES_IN.clone().invert()).multiplyScalar(0.6 / exposure);
   return new THREE.Color(Math.max(v.x, 0), Math.max(v.y, 0), Math.max(v.z, 0));
 }
-const PANO = {
-  url: 'textures/aialik-glaciers-panorama.jpg',
-  width: 3300, height: 760, horizonRow: 700,    // 照片里海岸线（地平线）所在的行
-  copyFov: 51.9,                                // 每份照片覆盖的水平角度（17 mm 镜头、APS-C 画幅裁出的宽度）：镜像、正、镜像……拼成半圈雪山
-  mountainArc: 180,                             // 雪山只占这么大的水平角度，另一半是开阔的海平面
-  centerAzimuth: 180,                           // 正向那一份朝向 -X（几个预设视角大致都朝这个方向看）
+const PANO = {                                  // 由 tools/build_panorama.py 生成：海平线已拉平，左右两端和顶边已渐变成共同的晴空
+  url: 'textures/aialik-panorama.jpg', mask: 'textures/aialik-panorama-mask.jpg',
+  width: 4096, height: 833, horizonRow: 814.1,  // 海平线所在的行
+  land: 'textures/aialik-panorama-land.jpg', landFrom: 0.72509,   // 山脉一条：同一张图从这个高度（0 = 顶，1 = 底）往下，分辨率高一倍
+  fov: 204.7,                                   // 整张照片覆盖的水平角度：按原照片的镜头（17 mm）换算，山的大小与实景一致
+  centerAzimuth: 180,                           // 照片正中朝向 -X（几个预设视角大致都朝这个方向看）
 };
 const HAZE = inverseACES(new THREE.Color(0x60719d), EXPOSURE_ABOVE);   // 远处海面的颜色（取自原先背景照片的海岸线下方；换照片后保留，现在的照片海面在晨光阴影里偏暗）
 const WATER_COLOR = new THREE.Color(0x0d3346);   // 海水颜色（从上方看）
@@ -182,26 +182,25 @@ export class OceanEnvironment {
   }
 
   // ---------------------------------------------------------------- 天空与远处雪山（真实照片）
-  // 照片是一张普通透视照片（Hasselblad X-Pan 全景相机），不是 360° 全景。
-  // 在一个跟随相机的大球内侧按透视关系贴上：每 60° 一份，正向、镜像交替共 6 份，接缝处像素一致；
-  // 照片顶边以上用照片顶部的天空颜色过渡到天顶，海岸线以下过渡成海水颜色（实际被海面挡住）。
-  // 昼夜：照片（白天拍的）按天空亮度和色调调暗、变色；山和天空分开调色（照片里和平均天空色差别大的
-  // 像素算作山），再加上太阳一侧地平线的霞光、日轮、月亮和星星——日月星辰被山挡住。
+  // 一张连续的全景照片，按柱面投影贴在跟随相机的大球内侧，不重复、不镜像。照片以外的方向是开阔的海面：
+  // 照片左右两端是同一列晴空的颜色，直接延伸出去；顶边以上过渡到天顶，海平线以下过渡成海水颜色（实际被海面挡住）。
+  // 昼夜：照片（白天拍的）按天空亮度和色调调暗、变色；山和天空按遮罩图分开
+  // 调色，再加上太阳一侧地平线的霞光、日轮、月亮和星星——日月星辰被山挡住，星星也被云挡住。
   _buildBackdrop(base) {
-    const tex = new THREE.TextureLoader().load(`${base}/${PANO.url}`, () => this._buildEnvMap());
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = 8;
-    const half = THREE.MathUtils.degToRad(PANO.copyFov / 2);
+    let waiting = 3;
+    const loaded = () => { if (--waiting === 0) this._buildEnvMap(); };
+    const loader = new THREE.TextureLoader();
+    const tex = loader.load(`${base}/${PANO.url}`, loaded), mask = loader.load(`${base}/${PANO.mask}`, loaded),
+      land = loader.load(`${base}/${PANO.land}`, loaded);
+    for (const t of [tex, land]) { t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; }
     this.backdropUniforms = {
-      tPhoto: { value: tex },
+      tPhoto: { value: tex }, tMask: { value: mask }, tLand: { value: land }, uLandFrom: { value: PANO.landFrom },
       uExposure: { value: EXPOSURE_ABOVE },
-      uHalf: { value: half },
-      uK: { value: Math.tan(half) / (PANO.width / 2) },          // 每个像素对应的 tan 角
+      uK: { value: THREE.MathUtils.degToRad(PANO.fov) / PANO.width },   // 每个像素对应的角度
       uSize: { value: new THREE.Vector2(PANO.width, PANO.height) },
       uHorizon: { value: PANO.horizonRow },
       uCenter: { value: THREE.MathUtils.degToRad(PANO.centerAzimuth) },
-      uArc: { value: THREE.MathUtils.degToRad(PANO.mountainArc / 2) },
-      uZenith: { value: new THREE.Color(0x3a64b4) },             // 天顶颜色（显示颜色）
+      uZenith: { value: new THREE.Color(0x061d4d) },             // 天顶颜色（显示颜色），比照片顶边略深
       uSea: { value: new THREE.Color(0x24314f) },
       uACESIn: { value: ACES_IN.clone().invert() },
       uACESOutInv: { value: ACES_OUT.clone().invert() },
@@ -222,7 +221,7 @@ export class OceanEnvironment {
           gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
         }`,
       fragmentShader: /* glsl */`
-        uniform sampler2D tPhoto; uniform float uExposure, uHalf, uK, uHorizon, uCenter, uArc;
+        uniform sampler2D tPhoto, tMask, tLand; uniform float uLandFrom, uExposure, uK, uHorizon, uCenter;
         uniform vec2 uSize; uniform vec3 uZenith, uSea; uniform mat3 uACESIn, uACESOutInv;
         uniform float uTime, uSkyK, uDesat, uStars, uMoonVis, uDiscs;
         uniform vec3 uTintLand, uTintSky, uGlow, uSunCol, uSunDir, uMoonDir;
@@ -244,13 +243,6 @@ export class OceanEnvironment {
           float A = 1.0 - 0.983729 * y, B = 0.0245786 - 0.432951 * y, C = -(0.000090537 + 0.238081 * y);
           return (-B + sqrt(B * B - 4.0 * A * C)) / (2.0 * A);
         }
-        // 照片中间部分按行横向平均的天空颜色（避开边缘的镜头暗角）
-        vec3 rowSky(float v) {
-          float y = 1.0 - clamp(v, 0.0, 1.0);
-          return (textureLod(tPhoto, vec2(0.3, y), 6.0).rgb + textureLod(tPhoto, vec2(0.4, y), 6.0).rgb +
-                  textureLod(tPhoto, vec2(0.5, y), 6.0).rgb + textureLod(tPhoto, vec2(0.6, y), 6.0).rgb +
-                  textureLod(tPhoto, vec2(0.7, y), 6.0).rgb) / 5.0;
-        }
         vec3 inverseACES(vec3 c) {
           vec3 v = uACESOutInv * c;
           v = vec3(invFit(v.r), invFit(v.g), invFit(v.b));
@@ -260,42 +252,22 @@ export class OceanEnvironment {
           vec3 d = normalize(vDir);
           d.x += length(d.xz) < 1e-5 ? 1e-5 : 0.0;                 // 正上/正下方：atan(0, 0) 没有定义（会得到 NaN）
           float az = mod(atan(d.z, d.x) - uCenter + 3.14159265, 6.2831853) - 3.14159265;   // [-π, π]
-          // 雪山只在正面半圈：靠近两端时山稍微变矮、隐入远处的雾气里，另一半只有海平面和天空
-          float fade = smoothstep(uArc + 0.1, uArc - 0.5, abs(az));
-          float hgt = mix(0.6, 1.0, fade);
-          float seg = 2.0 * uHalf;
-          float n = floor((az + uHalf) / seg);
-          float a = az - n * seg;                                  // 本份照片内的方位角 [-half, half]
-          float u = 0.5 + 0.5 * tan(a) / tan(uHalf);
-          if (mod(n, 2.0) > 0.5) u = 1.0 - u;                      // 镜像那一份
-          float rows = d.y / max(length(d.xz), 1e-4) / cos(a) / uK; // 地平线以上多少像素
-          rows /= hgt;                                             // 山变矮：同样的仰角对应照片里更高的位置
+          float u = 0.5 + az / uK / uSize.x;                       // 照片以外：贴图夹在边缘，就是晴空
+          float rows = d.y / max(length(d.xz), 1e-4) / uK;         // 海平线以上多少像素
           float v = (uHorizon - rows) / uSize.y;                   // 0 = 照片顶边，1 = 底边
-          // 贴图默认 flipY：纹理坐标 y = 1 是照片顶边
-          vec3 photo = texture2D(tPhoto, vec2(u, 1.0 - clamp(v, 0.0, 1.0))).rgb;
-          float x = tan(a) / tan(uHalf);
-          photo *= 1.0 + 0.1 * x * x;                              // 稍微补偿镜头的边缘暗角
-          vec3 bottom = textureLod(tPhoto, vec2(u, 0.004), 4.0).rgb;
-          // 照片顶边以上：顶部天空色 → 天顶
           float el = asin(clamp(d.y, -1.0, 1.0));
-          float elTop = atan(uHorizon * uK);                         // 天空渐变从照片顶边的仰角开始（与方位无关）
-          float vSky = (uHorizon - d.y / max(length(d.xz), 1e-4) / uK) / uSize.y;   // 只随仰角变化
-          vec3 sky = vSky < 0.0 ? mix(rowSky(0.0), uZenith, smoothstep(0.0, 1.2, el - elTop)) : rowSky(vSky);
-          // 没有山的方向：照片顶边以下的天空一直延伸到海平线，越近地平线越淡
-          vec3 haze = mix(rowSky(0.0), vec3(0.8, 0.85, 0.92), 0.55);
-          vec3 openSky = vSky < 0.0 ? sky : mix(haze, rowSky(0.0), smoothstep(0.0, elTop, max(el, 0.0)));
-          // 照片里的天空像素（与同一行的平均天空色接近）换成平均天空，去掉暗角造成的接缝；
-          // 山体与天空差别大，保留照片本身。远处淡蓝的山（照片下部）一律保留。
-          float diff = length(photo - rowSky(v));
-          float keep = max(smoothstep(0.025, 0.08, diff), smoothstep(0.7, 0.8, v));
-          // 照片顶边附近的云逐渐换成平均天空，顶边上下不留一道硬边（雪山最高处在顶边以下约 0.2）
-          keep *= smoothstep(0.0, 0.15, v);
-          vec3 col = v < 0.0 ? sky : mix(sky, photo, keep);
-          if (v > 1.0) col = mix(bottom, uSea, smoothstep(1.0, 1.8, v));
-          vec3 open = el >= 0.0 ? openSky : mix(haze, uSea, smoothstep(0.0, 0.02, -el));
-          col = mix(open, col, fade);
+          // 贴图默认 flipY：纹理坐标 y = 1 是照片顶边。方位角在背后由 π 跳到 -π，用 textureGrad 免得那里选错 mipmap
+          vec2 uv = vec2(clamp(u, 0.0, 1.0), 1.0 - clamp(v, 0.0, 1.0));
+          vec2 gx = dFdx(uv), gy = dFdy(uv);
+          if (abs(gx.x) + abs(gy.x) > 0.5) { gx.x = 0.0; gy.x = 0.0; }
+          vec3 col = textureGrad(tPhoto, uv, gx, gy).rgb;
+          vec2 ls = vec2(1.0, 1.0 / (1.0 - uLandFrom));            // 山脉一条用高分辨率的那张，上边缘渐变过去
+          col = mix(col, textureGrad(tLand, uv * ls, gx * ls, gy * ls).rgb, smoothstep(uLandFrom + 0.005, uLandFrom + 0.03, v));
+          vec2 mask = textureGrad(tMask, uv, gx, gy).rg;           // 山、云
+          col = mix(col, uZenith, smoothstep(0.0, 0.9, el - atan(uHorizon * uK)));
+          col = mix(col, uSea, smoothstep(1.0, 1.1, v));
           // ---- 昼夜：land = 1 是山和海，0 是天空
-          float land = mix(el >= 0.0 ? 0.0 : 1.0, v < 0.0 ? 0.0 : (v > 1.0 ? 1.0 : keep), fade);
+          float land = v < 0.0 ? 0.0 : mask.r;
           vec3 rad = inverseACES(col);
           rad = mix(rad, vec3(dot(rad, vec3(0.2126, 0.7152, 0.0722))), uDesat) * uSkyK * mix(uTintSky, uTintLand, land);
           float skyW = (1.0 - land) * smoothstep(-0.003, 0.003, el);
@@ -319,7 +291,9 @@ export class OceanEnvironment {
           rad += uMoonVis * (vec3(0.95, 0.96, 1.0) * smoothstep(0.0054, 0.0046, cm) * 0.6 * (1.0 - mare)
                             + vec3(0.6, 0.7, 1.0) * (exp(-cm / 0.03) * 0.02 + exp(-cm / 0.25) * 0.004)) * skyW * uDiscs;
           // 星星：天黑以后出现，月亮附近和地平线附近看不见
-          rad += starField(d) * 0.1 * uStars * skyW * uDiscs * smoothstep(0.0, 0.1, el) * (1.0 - 0.85 * uMoonVis * exp(-cm / 0.35));
+          rad += starField(d) * 0.1 * uStars * skyW * uDiscs * (1.0 - (v < 0.0 ? 0.0 : mask.g)) * smoothstep(0.0, 0.1, el) * (1.0 - 0.85 * uMoonVis * exp(-cm / 0.35));
+          // 生成环境光照时（uDiscs = 0）把天空补亮：照片的天空很深，直接用的话鲸鱼背上太暗
+          rad *= 1.0 + (1.0 - uDiscs) * (1.0 - land) * (0.5 + 1.9 * smoothstep(0.0, 0.8, el));
           gl_FragColor = vec4(rad, 1.0);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
