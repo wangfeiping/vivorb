@@ -499,7 +499,7 @@ const ROLL = { T: 12, SPIN: [0.12, 0.92], FOLD: 0.15, STROKE: 0.4,
   FIN_LEAD: new THREE.Vector3(0.2, -0.95, -0.2).normalize(),          // 掌舵：几乎垂直于身体朝下，微微向后顺着身体
   LEAD_BEND: new THREE.Vector3(-0.4, 0, -0.9).normalize(), LEAD_CURL: 0.35,   // 掌舵的胸鳍远端向后、向身体弯（每节 LEAD_CURL / 6）
   FIN_PADDLE: new THREE.Vector3(0.24, -0.3, -0.92).normalize(),       // 贴着身体向后
-  LEAD_TWIST: 0.3, SCULL_F: 0.7, SCULL_SWEEP: 0.35, SCULL_TWIST: 0.45 };
+  LEAD_TWIST: 0.3, SCULL_F: 0.35, SCULL_SWEEP: 0.7, SCULL_TWIST: 0.45 };
 const rollEnv = (u) => smooth(u, 0, 0.12) * (1 - smooth(u, 0.88, 1));   // 胸鳍就位、摆尾放轻的包络
 const rollAngle = (u) => 2 * Math.PI * smootherstep((u - ROLL.SPIN[0]) / (ROLL.SPIN[1] - ROLL.SPIN[0]));   // 翻转角 0 → 2π
 
@@ -514,7 +514,7 @@ function absT(c) {
 
 // ------------------------------------------------------------ 动作安排
 // 游弋段里每 30 秒（周期时间 c = 30, 60, …, 540，即每分钟的 0 秒和 30 秒，从整 10 分后 30 秒到 9 分整）
-// 随机选一个跃身以外的动作：侧身急转或翻身，转向 / 先向哪一侧翻也随机。每个周期由跃身的 UTC 时刻得到随机数（同一时刻各处一样）。
+// 随机选一个跃身以外的动作：侧身急转或翻身，转向 / 先向哪一侧翻也随机（翻身连续三次同一侧后，下一次换另一侧）。每个周期由跃身的 UTC 时刻得到随机数（同一时刻各处一样）。
 // 每小时 29 分那一次（UTC）睡眠也是候选之一，见“睡眠”；睡眠期间（含前后的减速、加速）的动作都取消。
 // 两种动作都要重心在 6.5 米以下（侧翻、翻身时伸展的胸鳍不出水）：航线那时较浅的话，动作前 6 秒平滑地下潜到 7 米，
 // 做完后 6 秒内回到航线原来的深度（深度偏移首尾为 0、切线为 0，前后照样连续；相邻两个动作的下潜 / 上浮不重叠）。
@@ -530,13 +530,38 @@ const ACT_SLOTS = (() => {
   return slots;
 })();
 const actPlans = new Map();
+// 翻身连续 ROLL_RUN 次同一侧后，下一次换另一侧。raw = 按时间顺序的随机方向，返回调整后的方向。
+// 连续次数要接着前面的周期数，但不必从头算起：随机方向出现“左右左”或“右左右”时，不管之前怎样，
+// 调整后的最后一次都是新方向的第 1 次。所以往前找到最近的这样三次，从那里开始数，各处、各时刻算出的都一样。
+const ROLL_RUN = 3;
+function limitRuns(raw) {
+  let last = 0, run = 0;
+  return raw.map((r) => {
+    const side = run >= ROLL_RUN ? -last : r;
+    run = side === last ? run + 1 : 1; last = side;
+    return side;
+  });
+}
+const hasZigzag = (a) => a.some((r, i) => i > 1 && r !== a[i - 1] && r === a[i - 2]);
 // 周期 n 的动作：[{ t0: 开始的时刻, kind: 'turn' | 'roll', T: 时长, side, D: 下潜米数 }, ...]
 // side：急转 +1 = 朝左（航向增大）/ -1；翻身 +1 = 先向左侧翻（左侧朝下）/ -1
 function actionsOf(n) {
   const key = `${n}/${breachTime}`;                                    // 睡眠避开设置的原样跃身，所以也随它变
   let list = actPlans.get(key);
   if (list) return list;
-  list = [];
+  list = rawActionsOf(n);
+  const rolls = list.filter((a) => a.kind === 'roll');
+  let before = [];
+  for (let m = n - 1; m > n - 100 && !hasZigzag(before); m--) before = rawActionsOf(m).filter((a) => a.kind === 'roll').map((a) => a.side).concat(before);
+  const sides = limitRuns(before.concat(rolls.map((a) => a.side)));
+  rolls.forEach((a, i) => { a.side = sides[before.length + i]; });
+  if (actPlans.size > 8) actPlans.clear();
+  actPlans.set(key, list);
+  return list;
+}
+// 周期 n 随机选出的动作（翻身的方向还没有按 ROLL_RUN 调整）
+function rawActionsOf(n) {
+  const list = [];
   ACT_SLOTS.forEach(({ c0, D, bend }, k) => {
     const kind = hash01(n, 200 + k) < 0.5 ? 'turn' : 'roll', side = hash01(n, 230 + k) < 0.5 ? 1 : -1;
     const a = { t0: n * PERIOD + c0, kind, T: kind === 'turn' ? TURN.T : ROLL.T, side: kind === 'turn' && bend ? bend : side, D: D[kind] };
@@ -544,8 +569,6 @@ function actionsOf(n) {
     const sl = sleepOf(Math.floor(a.t0 / 3600));
     if (!sl || a.t0 + a.T + ACT.RAMP <= sl.ts || a.t0 - ACT.RAMP >= sl.te) list.push(a);
   });
-  if (actPlans.size > 8) actPlans.clear();
-  actPlans.set(key, list);
   return list;
 }
 // 时刻 t 前后的动作（本周期和上一周期的安排）
