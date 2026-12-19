@@ -8,7 +8,7 @@
   :root { color-scheme: dark; }
   html, body { margin: 0; height: 100%; overflow: hidden; background: #0b1520;
     font: 14px/1.5 system-ui, -apple-system, "PingFang SC", "Noto Sans CJK SC", sans-serif; color: #dce6ee; }
-  #view { position: fixed; inset: 0; display: block; }
+  #view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }   /* 必须写明宽高：否则高分屏上按像素尺寸显示，画面放大 */
   .panel { position: fixed; top: 12px; left: 12px; width: 236px; padding: 12px 14px;
     background: rgba(12, 24, 36, .78); border: 1px solid rgba(255,255,255,.08); border-radius: 10px;
     backdrop-filter: blur(6px); user-select: none; }
