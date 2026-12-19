@@ -156,6 +156,7 @@ controls.addEventListener('start', () => { userOrbit = true; });
 controls.addEventListener('end', () => { userOrbit = false; });
 controls.minDistance = 3;
 controls.maxDistance = 400;
+controls.minPolarAngle = 0.1; controls.maxPolarAngle = Math.PI - 0.1;   // 不到正上 / 正下方：那里方位角没有意义，画面会突然打转
 // 推近到 minDistance 后继续推近（滚轮 / 双指张开）：注视点和相机一起沿视线向前移，可以一直游进鱼群里。
 // 跟踪鲸鱼、跟踪鱼群时不这样做（跟踪鱼群时注视点始终是鱼群中心，只做普通缩放）
 function dollyThrough(step) {
@@ -1033,8 +1034,8 @@ function updateBlow(st) {
 // ------------------------------------------------------------ 时间：UTC 0:00 起每 10 分钟一个周期
 const nowCycle = () => (Date.now() / 1000) % 86400 % PERIOD;     // 0 = 整 10 分（UTC），跃身开始
 
-// 镜头贴近海面（半水半空）时鼠标操作变慢，便于把水线停在想要的位置（与 whale-rig.html 相同）
-const ctl = { sph0: new THREE.Spherical(), sph1: new THREE.Spherical(), off: new THREE.Vector3(),
+// 镜头贴近海面（半水半空）时上下转动稍微放慢，便于把水线停在想要的位置；不能慢到像卡住
+const ctl = { sph0: new THREE.Spherical(), sph1: new THREE.Spherical(), sph2: new THREE.Spherical(), off: new THREE.Vector3(),
   target0: new THREE.Vector3(), d: new THREE.Vector3() };
 // ------------------------------------------------------------ 方向键：按住平移镜头（相机和注视点一起移动，视角不变）
 //   左 / 右：沿画面的水平方向（不改变高度）；上 / 下：竖直方向。
@@ -1076,9 +1077,10 @@ const frame = { head: new THREE.Vector3(), dir: new THREE.Vector3(), dist: 0 };
 //   只在相机落在正侧面附近这个范围里时才转，转到范围边上；仰俯角不变。
 //   用户拖动镜头时不转（否则正前方和正后方被这个范围隔开，从尾部一侧转不到头部），松手后再转到近的一边
 //   body = true：注视点改为身体中心（重心、转动中心，摆尾时几乎不动），跟踪时用
-function frameWhale(body = false) {
+//   ease：这一次转过去的比例（1 = 一步到位）；跟踪时每帧转一点，松手后画面不会突然跳一下
+function frameWhale(body = false, ease = 1) {
   const sk = byName.skull;
-  if (body) frame.head.set(st.x, st.y, st.z);
+  if (body) frame.head.set(st.x, st.y + track.lift, st.z);
   else frame.head.copy(sk.userData.aimLocal).applyMatrix4(sk.matrixWorld);
   _aimF.copy(frame.head).sub(camera.position);
   if (_aimF.lengthSq() < 1e-6) camera.getWorldDirection(_aimF);
@@ -1090,7 +1092,7 @@ function frameWhale(body = false) {
     let phi = THREE.MathUtils.euclideanModulo(camAng - st.yaw + Math.PI, 2 * Math.PI) - Math.PI;
     const a = Math.abs(phi);
     if (a > Math.PI / 2 - oblique && a < Math.PI / 2 + oblique) {
-      phi = Math.sign(phi) * (a <= Math.PI / 2 ? Math.PI / 2 - oblique : Math.PI / 2 + oblique);
+      phi += (Math.sign(phi) * (a <= Math.PI / 2 ? Math.PI / 2 - oblique : Math.PI / 2 + oblique) - phi) * ease;
       const ang = st.yaw + phi;
       _aimF.x = -Math.sin(ang) * h; _aimF.z = -Math.cos(ang) * h;
     }
@@ -1134,9 +1136,9 @@ function frameSplit() {
   return split;
 }
 // 放相机：注视点 head，相机在 head 后方 dist 处。相机留在原来的一侧（水下 / 水上）：沿原方向后退会穿过海面时
-// （例如手机竖屏，要退得很远才能看到全身），改变俯仰让相机停在海面下 / 上 1 米，否则水上看不到水下的鲸鱼
-function placeCamera(head, dir, dist, under) {
-  const y = head.y - dir.y * dist, yLim = under ? -1 : 1;
+// （例如手机竖屏，要退得很远才能看到全身），改变俯仰让相机停在海面下 / 上 lim 米（默认 1 米），否则水上看不到水下的鲸鱼
+function placeCamera(head, dir, dist, under, lim = 1) {
+  const y = head.y - dir.y * dist, yLim = under ? -lim : lim;
   if (under ? y > yLim : y < yLim) {
     let h = Math.hypot(dir.x, dir.z);
     if (h < 1e-6) { dir.x = 1; h = 1; }
@@ -1163,7 +1165,11 @@ $('aim').addEventListener('click', () => {
 // 跃身时（跟踪中）：镜头在 SPLIT_TIME 秒内平滑转到海面高度，半水半空地看完整个跃身（只改角度，距离仍是跟踪时保持的距离）；
 // 鲸鱼落回水里、全身（所有跟踪点）都在水面 SPLIT_DEPTH 米以下后，再平滑转回水下跟踪
 const SPLIT_START = -0.5, SPLIT_TIME = 2, SPLIT_DEPTH = 0.3;
-const track = { on: false, dist: 0, splitOn: false, k: 0 };
+// 这些限制只针对镜头自己的移动（鲸鱼游动带着镜头走），不挡用户的手：用户拖动（和松手后的惯性）可以穿过海面，
+// 停在哪里就从哪里算起——under 是镜头在哪一侧，lim 是离海面至少多远（用户停得比 1 米近就用那个距离），见 userMoved。
+// 跃身的半水半空取景中上下拖动，就放弃这一次的自动取景（splitOff），镜头交还给用户；
+// 那时注视点在海面上，不在身体中心：差的高度记在 lift 里，逐渐减到 0
+const track = { on: false, dist: 0, splitOn: false, k: 0, under: true, lim: 1, splitOff: false, tilt: 0, lift: 0 };
 const _pU = new THREE.Vector3(), _tU = new THREE.Vector3(), _pS = new THREE.Vector3();
 // 全身最高的跟踪点的高度（海面 y = 0）
 function whaleTop() {
@@ -1177,7 +1183,7 @@ function setTrack(on) {
   if (on && (!model || !byName.skull)) return;
   if (on) setFollow(false);
   track.on = on;
-  track.splitOn = false; track.k = 0; track.lastC = undefined; track.placed = false; track.finalDist = 0;
+  track.splitOn = false; track.splitOff = false; track.lift = 0; track.k = 0; track.lastC = undefined; track.placed = false; track.finalDist = 0;
   $('track').classList.toggle('on', on);
   $('track').setAttribute('aria-pressed', String(on));
   if (on) {
@@ -1192,6 +1198,7 @@ function zoomTrack(before, after) {
 // 跟踪取景：注视点放在身体中心，按当前观看方向求刚好看到全身的距离，此后跟踪一直保持这个距离
 // （不再随摆尾时尾鳍的位置推近拉远）。开始跟踪、跟踪中按鲸鱼按钮时重新取景
 function fitTrack(under) {
+  track.under = under; track.lim = 1;
   for (let i = 0; i < 2; i++) { const f = frameWhale(true); placeCamera(f.head, f.dir, f.dist, under); }   // 第二次按调整后的方向重新取景
   track.dist = frame.dist;
   controls.update();
@@ -1203,8 +1210,9 @@ function updateTrack(dt) {
   // 转换的进度按周期时间（墙钟）走，不受帧率影响（慢机器上 dt 被限制在 0.1 秒）
   const c = st.c, dc = THREE.MathUtils.clamp(c - (track.lastC ?? c), 0, 1);
   track.lastC = c;
-  if (!track.splitOn && isBreachTime(c)) {
-    track.splitOn = true;
+  if (!isBreachTime(c)) track.splitOff = false;
+  if (!track.splitOn && !track.splitOff && isBreachTime(c)) {
+    track.splitOn = true; track.tilt = 0;
   } else if (track.splitOn && c >= 3 && !isBreachTime(c)) {
     track.splitOn = false;
   } else if (track.splitOn && c < SPLIT_START) {
@@ -1217,10 +1225,11 @@ function updateTrack(dt) {
   // controls.update 里（阻尼）发生的缩放在主循环里处理（zoomTrack）
   // 半水半空取景完全转好以后（k = 1）相机到注视点的距离也是 track.dist，同样可以缩放；转换途中不算
   if ((track.k === 0 || track.k === 1) && track.placed && track.finalDist > 0) zoomTrack(track.finalDist, camera.position.distanceTo(controls.target));
-  const f = frameWhale(true);
+  track.lift *= Math.exp(-1.5 * dt);
+  const f = frameWhale(true, 1 - Math.exp(-2.5 * dt));
   if (track.k > 0) frameSplit();
-  // 跃身前后（转换过程中）一律按水下取景，结束后回到水下跟踪
-  placeCamera(f.head, f.dir, track.dist, track.k > 0 || camera.position.y < 0);
+  // 跃身前后（转换过程中）按转换之前的一侧取景，结束后回到那一侧
+  placeCamera(f.head, f.dir, track.dist, track.under, track.lim);
   if (w > 0) {
     _pU.copy(camera.position); _tU.copy(controls.target);
     _pS.copy(split.center).addScaledVector(split.dir, -track.dist);
@@ -1230,13 +1239,31 @@ function updateTrack(dt) {
   track.placed = true;
 }
 
+// 用户这一帧把镜头转动（或缩放）了：before、after 是相对注视点的球坐标
+function userMoved(before, after) {
+  const tilt = Math.abs(after.phi - before.phi);
+  if (tilt < 1e-5 && Math.abs(after.radius - before.radius) < 1e-4) return;
+  if (track.k > 0) {
+    if (!userOrbit || (track.tilt += tilt) < 0.03) return;
+    track.splitOn = false; track.splitOff = true; track.k = 0;
+    track.lift = controls.target.y - st.y;
+  }
+  const y = camera.position.y;
+  if (follow.on) { follow.top = Math.max(-0.6, y); return; }
+  track.under = y < 0; track.lim = Math.min(1, Math.abs(y));
+}
 function updateControls() {
-  const slow = 1 - smooth(Math.abs(camera.position.y), 0.2, 2.5);
+  ctl.sph2.setFromVector3(ctl.off.copy(camera.position).sub(controls.target));
+  turnCamera();
+  if (track.on || follow.on) userMoved(ctl.sph2, ctl.sph1.setFromVector3(ctl.off.copy(camera.position).sub(controls.target)));
+}
+function turnCamera() {
+  const slow = 1 - smooth(Math.abs(camera.position.y), 0.2, 1.5);
   if (slow <= 0) { controls.update(); return; }
   ctl.sph0.setFromVector3(ctl.off.copy(camera.position).sub(controls.target));
   ctl.target0.copy(controls.target);
   controls.update();
-  const kV = THREE.MathUtils.lerp(1, 0.05, slow), kH = THREE.MathUtils.lerp(1, 0.4, slow);
+  const kV = THREE.MathUtils.lerp(1, 0.45, slow), kH = 1;
   const s0 = ctl.sph0, s1 = ctl.sph1.setFromVector3(ctl.off.copy(camera.position).sub(controls.target));
   let dTheta = s1.theta - s0.theta;
   dTheta -= Math.round(dTheta / (2 * Math.PI)) * 2 * Math.PI;
@@ -1339,7 +1366,7 @@ function fitSchoolDist(center, F) {
 function updateFollow(dt) {
   if (!school || school.count === 0 || hunt.mode === 'off') { if (follow.want) setFollow(false); return; }
   if (follow.want && !follow.on && !school.travel) {             // 鱼群到位：保持相机的方向，看向鱼群中心，算初始距离
-    follow.on = true; follow.userZoom = false; follow.near = false;
+    follow.on = true; follow.top = -0.6; follow.userZoom = false; follow.near = false;
     _fF.subVectors(school.centroid, camera.position);
     if (_fF.lengthSq() < 1e-6) camera.getWorldDirection(_fF);
     follow.dist = fitSchoolDist(school.centroid, _fF.normalize());
@@ -1365,7 +1392,7 @@ function updateFollow(dt) {
     camera.position.lerp(_fP, Math.min(1, dt * 1.2));
     if (near && camera.position.distanceTo(_fP) < 0.02) follow.userZoom = true;
   }
-  if (camera.position.y > -0.6) camera.position.y = -0.6;   // 留在水下
+  if (camera.position.y > follow.top) camera.position.y = follow.top;   // 留在水下（用户自己拖到更高处就随用户，见 userMoved）
 }
 
 // 补光：鱼群出现后逐渐变亮，亮度随鱼的数量（5000 条最亮），鱼群变小时逐渐恢复，吃完恢复正常
@@ -1698,7 +1725,7 @@ function snapshot() {
   const hunting = school && hunt.mode !== 'off' && hunt.mode !== 'load';
   return {
     offset: camera.position.clone().sub(controls.target).toArray(), target: controls.target.toArray(),
-    track: { on: track.on, dist: track.dist, splitOn: track.splitOn, k: track.k },
+    track: { on: track.on, dist: track.dist, splitOn: track.splitOn, k: track.k, under: track.under, lim: track.lim, splitOff: track.splitOff, lift: track.lift },
     mouth: packState(mouth), lightBoost,
     hunt: hunting ? { hunt: packState(hunt), dyn: packState(dyn), follow: packState(follow), school: school.snapshot() } : null,
   };
