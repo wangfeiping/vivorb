@@ -154,24 +154,26 @@ controls.enableDamping = true;
 let userOrbit = false;
 controls.addEventListener('start', () => { userOrbit = true; });
 controls.addEventListener('end', () => { userOrbit = false; });
-controls.minDistance = 3;
+const MIN_DIST = 3, MIN_DIST_FISH = 1;      // 镜头到注视点最近多少米：平时、跟踪鱼群时
+controls.minDistance = MIN_DIST;
 controls.maxDistance = 400;
 controls.minPolarAngle = 0.1; controls.maxPolarAngle = Math.PI - 0.1;   // 不到正上 / 正下方：那里方位角没有意义，画面会突然打转
 // 推近到 minDistance 后继续推近（滚轮 / 双指张开）：注视点和相机一起沿视线向前移，可以一直游进鱼群里。
-// 跟踪鲸鱼、跟踪鱼群时不这样做（跟踪鱼群时注视点始终是鱼群中心，只做普通缩放）
+// 跟踪鲸鱼时不这样做。跟踪鱼群时注视点离开鱼群中心的这一段记在 follow.off 里（仍随鱼群平移），拉远时先退回来
 function dollyThrough(step) {
-  if (track.on || follow.on) return;
+  if (track.on) return;
+  if (follow.on && step < 0) { const n = follow.off.length(); if (n > 0) follow.off.setLength(Math.max(0, n + step)); return; }
   const off = _dolly.subVectors(camera.position, controls.target);
-  if (off.length() > controls.minDistance * 1.05) return;
+  if (step <= 0 || off.length() > controls.minDistance * 1.05) return;
   off.normalize().multiplyScalar(-step);
+  if (follow.on) { follow.off.add(off).clampLength(0, 1.5); return; }    // 不穿出鱼群；镜头在 updateFollow 里跟着移
   controls.target.add(off); camera.position.add(off);
 }
 const _dolly = new THREE.Vector3();
 canvas.addEventListener('wheel', (e) => {
   if (follow.on) follow.userZoom = true;
-  if (e.deltaY >= 0) return;
   const px = e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1);
-  dollyThrough(Math.min(2, -px / 100 * 0.6));
+  dollyThrough(THREE.MathUtils.clamp(-px / 100 * 0.6, -2, 2));
 }, { passive: true });
 const _touches = new Map();
 let _pinch = 0;
@@ -182,7 +184,7 @@ canvas.addEventListener('pointermove', (e) => {
   if (_touches.size !== 2) return;
   const [a, b] = [..._touches.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]);
   if (_pinch > 0 && d !== _pinch && follow.on) follow.userZoom = true;
-  if (_pinch > 0 && d > _pinch) dollyThrough(Math.min(2, (d - _pinch) * 0.03));
+  if (_pinch > 0) dollyThrough(THREE.MathUtils.clamp((d - _pinch) * 0.03, -2, 2));
   _pinch = d;
 });
 for (const t of ['pointerup', 'pointercancel']) canvas.addEventListener(t, (e) => { _touches.delete(e.pointerId); _pinch = 0; });
@@ -1301,7 +1303,7 @@ function turnCamera() {
 }
 
 // ------------------------------------------------------------ 捕食沙丁鱼
-// 沙丁鱼按钮：5000 条沙丁鱼从镜头背后约 14 米处游过镜头旁，停在镜头前方约 10 米处巡游。
+// 沙丁鱼按钮：5000 条沙丁鱼从镜头背后约 12 米处出发，贴着镜头旁边游过，停在镜头前方约 10 米处巡游（见 guideSchool）。
 // 鱼群到了以后鲸鱼被吸引过来：2 秒内从时间轴的动作平滑过渡到自由游动（跃身前后等跃身结束再离开航线），
 // 先绕到鱼群侧面（与按下按钮时的视线大致垂直），再张嘴冲过鱼群；口腔里（上颌、下颌和颞下颌关节围成的范围）的鱼被吞下，
 // 每冲一次吃掉 2000 条（嘴里不够 2000 条时，闭嘴那一刻再吞下离嘴最近的鱼补足）。
@@ -1322,6 +1324,7 @@ const hunt = {
   k: 0,                 // 自由游动的权重：0 = 时间轴的动作，1 = 自由游动
   t: 0,                 // 当前阶段已过的秒数
   axis: new THREE.Vector3(1, 0, 0),   // 鲸鱼横穿鱼群的方向（按下按钮时画面的水平方向）
+  leg: 0, end: new THREE.Vector3(), aimed: false,   // 鱼群游来的路线，见 guideSchool
   side: 1, quota: 0, eaten: 0, closest: Infinity, finished: false,
 };
 const dyn = {           // 自由游动的状态
@@ -1344,12 +1347,12 @@ function patchFish(mat) {                 // 鱼的游动着色器 + 海洋的�
 // 开始时按鱼群大小算一个距离（鱼群宽度约为画面宽度的一半），约 2 秒平滑推近 / 拉远到这个距离；
 // 之后滚轮 / 双指缩放、鼠标 / 手指旋转都照常起作用，镜头随鱼群中心平移，保持用户调好的距离和方向。
 // 鱼群还在时再按沙丁鱼按钮关闭 / 打开跟踪；按方向键、鲸鱼按钮、摄像机按钮也会关闭。鱼吃完后自动结束
-const follow = { want: false, on: false, dist: 0, userZoom: false, center: new THREE.Vector3(), near: false };   // want：按钮按下（鱼群到了就跟踪）；on：正在跟踪
+const follow = { want: false, on: false, dist: 0, userZoom: false, center: new THREE.Vector3(), off: new THREE.Vector3(), near: false };   // want：按钮按下（鱼群到了就跟踪）；on：正在跟踪
 // 与摄像机按钮（跟踪鲸鱼）互斥：打开一个就关闭另一个（setTrack(true) 里也会关闭鱼群跟踪）
 function setFollow(want) {
   if (want && track.on) setTrack(false);
   follow.want = want;
-  if (!want) follow.on = false;
+  if (!want) { follow.on = false; controls.minDistance = MIN_DIST; }
   showHunt();
 }
 // 初始距离：从当前观看方向看鱼群中心，把每条鱼投影到画面上（与相机实际看到的一样，近处的鱼显得大），
@@ -1378,18 +1381,18 @@ function schoolWidth(center, F, d, tanH) {
 }
 function fitSchoolDist(center, F) {
   const tanH = Math.tan(camera.fov * deg / 2) * camera.aspect;
-  let d = Math.max(camera.position.distanceTo(center), controls.minDistance);
+  let d = Math.max(camera.position.distanceTo(center), MIN_DIST);
   for (let k = 0; k < 5; k++) {
     const frac = schoolWidth(center, F, d, tanH);
     if (frac <= 0) break;
-    d = THREE.MathUtils.clamp(d * frac / FOLLOW_WIDTH, controls.minDistance, 60);
+    d = THREE.MathUtils.clamp(d * frac / FOLLOW_WIDTH, MIN_DIST, 60);
   }
   return d;
 }
 function updateFollow(dt) {
   if (!school || school.count === 0 || hunt.mode === 'off') { if (follow.want) setFollow(false); return; }
   if (follow.want && !follow.on && !school.travel) {             // 鱼群到位：保持相机的方向，看向鱼群中心，算初始距离
-    follow.on = true; follow.top = -0.6; follow.userZoom = false; follow.near = false;
+    follow.on = true; follow.top = -0.6; follow.off.set(0, 0, 0); controls.minDistance = MIN_DIST_FISH; follow.userZoom = false; follow.near = false;
     _fF.subVectors(school.centroid, camera.position);
     if (_fF.lengthSq() < 1e-6) camera.getWorldDirection(_fF);
     follow.dist = fitSchoolDist(school.centroid, _fF.normalize());
@@ -1403,7 +1406,7 @@ function updateFollow(dt) {
   _fP.copy(controls.target);
   follow.center.lerp(school.centroid, Math.min(1, dt * (near ? 4 : 1.5)));
   if (follow.center.distanceTo(school.centroid) < 0.5) follow.near = true;
-  controls.target.copy(follow.center);
+  controls.target.copy(follow.center).add(follow.off);
   // 跟上以后：相机随注视点平移，保持用户转好的方向和距离（开始时相机不横移，转过去看着注视点）
   if (near) camera.position.add(_fP.subVectors(controls.target, _fP));
   // 开始时：相机平滑移到离鱼群中心初始距离处（方向不变）；到了或用户一缩放就不再改距离
@@ -1445,6 +1448,55 @@ async function loadSchool() {
   school = s;
 }
 
+// 画面朝向的水平方向（正上 / 正下看时用画面的上方）
+function viewHeading(h) {
+  camera.getWorldDirection(h).setY(0);
+  if (h.lengthSq() < 1e-4) h.set(0, 1, 0).applyQuaternion(camera.quaternion).setY(0);
+  if (h.lengthSq() < 1e-4) h.set(1, 0, 0);
+  return h.normalize();
+}
+// 鱼群游来：第一段（leg 1）从镜头背后游到镜头右边 ARRIVE_SIDE 米，镜头转动、移动时路线跟着变；
+// 第二段（leg 2）从镜头旁边游到镜头前方 10 米。竖屏手机常常俯视、仰视得很陡，鱼群（几乎只能平着游）会从画面外错过：
+// 等鱼的时候镜头原地慢慢转到朝着终点看，俯仰不超过 15°；用户自己转了镜头就不再管
+const ARRIVE_SPEED = 2.4, ARRIVE_PITCH = 15 * deg, ARRIVE_SIDE = 0.3;
+// 在镜头正后方 dist 米、与镜头差不多高的地方放出鱼群
+function spawnBehind(h, dist) {
+  const start = camera.position.clone().addScaledVector(h, -dist);
+  start.x -= h.z * ARRIVE_SIDE; start.z += h.x * ARRIVE_SIDE;
+  start.y = THREE.MathUtils.clamp(start.y - 0.3, HUNT.bottom, -1.5);
+  school.spawn(start, h);
+  school.travelTo(start, ARRIVE_SPEED);
+}
+const _gh = new THREE.Vector3(), _gd = new THREE.Vector3(), _gt = new THREE.Vector3();
+function guideSchool(dt) {
+  if (userOrbit) hunt.aimed = true;
+  const cp = camera.position, clamp = THREE.MathUtils.clamp, h = viewHeading(_gh);
+  if (hunt.leg === 1) {
+    // 用户转了镜头，鱼群偏离正后方 35° 以上（还在画面外）：换到新的正后方，总是从镜头背后游出来
+    _gd.subVectors(school.centroid, cp).setY(0);
+    const away = _gd.length();
+    if (away > 3 && _gd.dot(h) > -Math.cos(35 * deg) * away) spawnBehind(h, clamp(away, 6, 12));
+    const pitch = clamp(Math.asin(clamp(camera.getWorldDirection(_gd).y, -1, 1)), -ARRIVE_PITCH, ARRIVE_PITCH);
+    hunt.end.copy(cp).addScaledVector(h, 10 * Math.cos(pitch));
+    hunt.end.y = clamp(cp.y + 10 * Math.sin(pitch), HUNT.bottom + 3, -4);
+    // 目标放在镜头前面一点：游到镜头旁边时不减速、不转弯
+    _gt.copy(cp).addScaledVector(h, 3); _gt.x -= h.z * ARRIVE_SIDE; _gt.z += h.x * ARRIVE_SIDE;
+    _gt.y = Math.min(cp.y - 0.2 + 3 * Math.sin(pitch), -1.5);
+    if (_gd.subVectors(school.centroid, cp).dot(h) > -0.5 || !school.travel) {
+      hunt.leg = 2;
+      hunt.axis.set(-h.z, 0, h.x);
+      school.travelTo(hunt.end, ARRIVE_SPEED);
+    } else { school.travel.target.copy(_gt); school.center.copy(_gt); }
+  }
+  if (!hunt.aimed && dt > 0) {
+    const dist = cp.distanceTo(controls.target);
+    _gd.subVectors(controls.target, cp).normalize();
+    _gt.subVectors(hunt.end, cp).normalize();
+    _gd.lerp(_gt, 1 - Math.exp(-1.2 * dt)).normalize();
+    controls.target.copy(cp).addScaledVector(_gd, dist);
+  }
+}
+
 async function startHunt() {
   if (!model) return;
   // 捕食进行中：沙丁鱼按钮切换鱼群跟踪
@@ -1471,21 +1523,10 @@ async function startHunt() {
     camera.position.y += dy; controls.target.y += dy;
     controls.update();
   }
-  // 起点在镜头背后 14 米、偏右 1.2 米、低一点，终点在镜头前方 10 米（顺着视线的高度），深度限制在 4–14 米
-  const fwd = camera.getWorldDirection(new THREE.Vector3());
-  const h = new THREE.Vector3(fwd.x, 0, fwd.z);
-  if (h.lengthSq() < 1e-6) h.set(0, 1, 0).applyQuaternion(camera.quaternion).setY(0);   // 正上 / 正下看时用画面的上方
-  if (h.lengthSq() < 1e-6) h.set(1, 0, 0);
-  h.normalize();
-  const right = new THREE.Vector3(-h.z, 0, h.x), cp = camera.position, clamp = THREE.MathUtils.clamp;
-  const end = cp.clone().addScaledVector(h, 10);
-  end.y = clamp(cp.y + fwd.y * 10, -12, -4);
-  const start = cp.clone().addScaledVector(h, -14).addScaledVector(right, 1.2);
-  start.y = clamp(cp.y - 0.6, -14, -4);
-  school.spawn(start, end.clone().sub(start));
-  school.travelTo(end, 1.6);
+  spawnBehind(viewHeading(new THREE.Vector3()), 12);
+  hunt.leg = 1; hunt.aimed = false;
+  guideSchool(0);
   school.object.visible = true;
-  hunt.axis.copy(right);
   follow.want = true; follow.on = false;
   setHuntMode('arrive');
 }
@@ -1659,6 +1700,7 @@ function updateHunt(dt, c) {
   const snout = mouthGeo ? mouthTriangle().U : dyn.pos;
   switch (hunt.mode) {
     case 'arrive':
+      if (hunt.leg) { guideSchool(dt); if (!school.travel) hunt.leg = 0; }
       // 鲸鱼已经在自由游动（回航线途中又放了一群鱼）：继续照原方向游，鱼群到了就去鱼群侧面
       if (hunt.k > 0) {
         stepDyn(dt, _want.copy(dyn.heading), HUNT.cruise, 0.25);
