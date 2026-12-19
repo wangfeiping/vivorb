@@ -1,19 +1,22 @@
 // 立体图层壁纸的素材：三层沙丁鱼（远 / 中 / 近），每层是一段首尾相接的循环动画。
 //
-// 循环的做法：每条鱼的位置是时间的周期函数。中层的鱼沿倾斜的环游一圈；远、近两层是比画面宽的鱼流，
+// 循环的做法：每条鱼的位置是时间的周期函数。中层的鱼沿倾斜的环游半圈（环上对面的鱼两两相同，半圈就接上了）；远、近两层是比画面宽的鱼流，
 // 一个周期正好前进一个鱼流的长度（游出去的鱼从另一头回来，接缝在画面外）。摆尾、起伏每个周期都是整数次。
 //
 // 一帧画面的排列（安卓的 LayerPlayer 按同样的排列取用，改这里时要一起改）：
-//   ┌──────────┬──────────┬─────┬─────┐
-//   │ 中层颜色 │ 中层透明 │近 色│远 色│   颜色已乘透明度，黑底；透明度是灰度图（H.264 没有透明通道）
-//   │ 720×1600 │          ├─────┼─────┤   小格 360×800
-//   │          │          │近 透│远 透│
-//   └──────────┴──────────┴─────┴─────┘
+//   ┌────────────────────┬──────────┐
+//   │ 中层颜色 1080×2400 │ 中层透明 │   颜色已乘透明度，黑底；透明度是灰度图（视频没有透明通道）
+//   │                    │ 540×1200 │   中层是主角，颜色用屏幕的分辨率，看得清鱼身的细节
+//   │                    ├────┬─────┤
+//   │                    │近色│远色 │   小格 270×600
+//   │                    ├────┼─────┤
+//   │                    │近透│远透 │
+//   └────────────────────┴────┴─────┘
 import * as THREE from 'three';
 import { SardineSchool } from '../../school/sardine-school.js';
 
 const FPS = 30, SECONDS = 12, FRAMES = FPS * SECONDS, TAU = Math.PI * 2;
-const TILE = { w: 720, h: 1600 }, SHEET = { w: 2160, h: 1600 }, ASPECT = TILE.w / TILE.h, FOV = 40;
+const SHEET = { w: 1620, h: 2400 }, ASPECT = 1080 / 2400, FOV = 40;
 const query = new URLSearchParams(location.search);
 
 // 固定种子：每次渲染结果相同
@@ -54,10 +57,11 @@ function stream({ W, dir, A, tilt, bands, n, gap, depth }) {
   return { at, fish: scatter(n, gap, make, at) };
 }
 // 鱼环：一群鱼绕着倾斜的轴转，前面的鱼往右、后面的往左，自己就交错
+// 每条鱼在对面有一条一模一样的，所以一个周期转半圈就首尾相接，游速不会太快
 function ring({ R, H, tilt, n, gap }) {
   const X = new THREE.Vector3(1, 0, 0), Z = new THREE.Vector3(0, 0, 1);
   const at = (f, t, out) => {
-    const a = f.th + TAU * t;
+    const a = f.th + Math.PI * t;
     const r = f.r * (1 + 0.1 * Math.sin(2 * f.th + TAU * t)) + 0.05 * Math.sin(TAU * f.ka * t + f.a);
     const y = f.y + 0.16 * Math.sin(a * 2 - TAU * t) + 0.05 * Math.sin(TAU * f.kb * t + f.b);
     out.set(Math.sin(a) * r, y, Math.cos(a) * r);
@@ -69,16 +73,16 @@ function ring({ R, H, tilt, n, gap }) {
     const k = Math.max(-1, Math.min(1, 0.45 * Math.sqrt(-2 * Math.log(1 - rnd())) * Math.cos(TAU * rnd())));
     return { th: range(0, TAU), y: k * H, r: R * (0.62 + 0.45 * Math.sqrt(rnd())) * (1 - 0.35 * k * k) * (1 + 0.18 * k), ...wobble() };
   };
-  return { at, fish: scatter(n, gap, make, at) };
+  return { at, fish: scatter(n / 2, gap, make, at), twin: (f) => ({ ...f, th: f.th + Math.PI }) };
 }
 
-// dist：镜头距离（米），决定鱼的大小；beats：一个周期摆尾的次数；blur：虚化（小格的像素）
+// dist：镜头距离（米），决定鱼的大小；beats：一个周期摆尾的次数；blur：虚化（小格的像素）；tile、alpha：颜色、透明度在画面里的位置
 const LAYERS = {
-  mid: { dist: 6.6, beats: 42, blur: 0, tile: [0, 0, 720, 1600], alpha: [720, 0], ...ring({ R: 0.92, H: 1.3, tilt: 0.42, n: 620, gap: 0.115 }) },
-  near: { dist: 1.8, beats: 26, blur: 1.8, tile: [1440, 0, 360, 800], alpha: [1440, 800],
-    ...stream({ W: 3.9, dir: 1, A: 0.12, tilt: -0.3, bands: [{ y: -0.46, h: 0.08 }, { y: 0.5, h: 0.08 }], n: 24, gap: 0.2, depth: 0.18 }) },
-  far: { dist: 13, beats: 36, blur: 0.5, tile: [1800, 0, 360, 800], alpha: [1800, 800],
-    ...stream({ W: 6.6, dir: -1, A: 0.5, tilt: 0.16, bands: [{ y: 2.5, h: 0.45 }, { y: -0.2, h: 0.5 }, { y: -2.9, h: 0.4 }], n: 560, gap: 0.16, depth: 0.9 }) },
+  mid: { dist: 2.9, beats: 22, blur: 0, tile: [0, 0, 1080, 2400], alpha: [1080, 0, 540, 1200], ...ring({ R: 0.92, H: 1.3, tilt: 0.42, n: 2000, gap: 0.075 }) },
+  near: { dist: 1.5, beats: 26, blur: 1.6, tile: [1080, 1200, 270, 600], alpha: [1080, 1800, 270, 600],
+    ...stream({ W: 3.6, dir: 1, A: 0.1, tilt: -0.3, bands: [{ y: -0.4, h: 0.06 }, { y: 0.42, h: 0.06 }], n: 14, gap: 0.24, depth: 0.12 }) },
+  far: { dist: 13, beats: 36, blur: 0.4, tile: [1350, 1200, 270, 600], alpha: [1350, 1800, 270, 600],
+    ...stream({ W: 6.6, dir: -1, A: 0.5, tilt: 0.16, bands: [{ y: 2.5, h: 0.45 }, { y: -0.2, h: 0.5 }, { y: -2.9, h: 0.4 }], n: 800, gap: 0.14, depth: 0.9 }) },
 };
 
 // ------------------------------------------------------------ 场景
@@ -102,12 +106,14 @@ scene.add(sun, new THREE.HemisphereLight(0x9fdcff, 0x04121e, 0.6));
 const camera = new THREE.PerspectiveCamera(FOV, ASPECT, 0.1, 60);
 
 for (const L of Object.values(LAYERS)) {
+  for (const f of L.fish) { f.beat = L.beats + Math.round(range(-3, 3)); f.phase = range(0, TAU); f.rk = rnd() < 0.5 ? 1 : 2; f.rp = range(0, TAU); }
+  if (L.twin) L.fish.push(...L.fish.map(L.twin));
   L.school = new SardineSchool({ count: L.fish.length });
   await L.school.load('../../models/sardine-fish-lod.glb');
-  L.mesh = L.school.meshes[0];                              // 离线渲染，一律用最精细的一级
+  L.mesh = L.school.meshes[0];                              // 离线渲染，一律用鱼群里最精细的一级（LOD1）
   for (const m of L.school.meshes) m.visible = m === L.mesh;
   L.mesh.count = L.fish.length;
-  for (const f of L.fish) { f.beat = L.beats + Math.round(range(-3, 3)); f.phase = range(0, TAU); f.rk = rnd() < 0.5 ? 1 : 2; f.rp = range(0, TAU); }
+  for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap']) if (L.mesh.material[k]) L.mesh.material[k].anisotropy = 16;
   L.school.object.visible = false;
   scene.add(L.school.object);
 }
@@ -140,7 +146,7 @@ function drawFrame(n) {
   const t = (n % FRAMES) / FRAMES;
   ctx.filter = 'none'; ctx.fillStyle = '#000'; ctx.fillRect(0, 0, SHEET.w, SHEET.h);
   for (const L of Object.values(LAYERS)) {
-    const [x, y, w, h] = L.tile;
+    const [, , w, h] = L.tile;
     pose(L, t);
     for (const K of Object.values(LAYERS)) K.school.object.visible = K === L;
     renderer.setSize(w * 2, h * 2, false);                   // 两倍尺寸画好再缩小
@@ -149,18 +155,18 @@ function drawFrame(n) {
     renderer.render(scene, camera);
     mctx.globalCompositeOperation = 'copy'; mctx.imageSmoothingQuality = 'high';
     mctx.drawImage(renderer.domElement, 0, 0, w * 2, h * 2, 0, 0, w, h);
-    const put = (px, py) => {
-      ctx.save(); ctx.beginPath(); ctx.rect(px, py, w, h); ctx.clip();
+    const put = ([px, py, pw, ph]) => {
+      ctx.save(); ctx.beginPath(); ctx.rect(px, py, pw, ph); ctx.clip();
       ctx.filter = L.blur ? `blur(${L.blur}px)` : 'none';
-      ctx.drawImage(mask, 0, 0, w, h, px, py, w, h); ctx.restore();
+      ctx.drawImage(mask, 0, 0, w, h, px, py, pw, ph); ctx.restore();
     };
-    put(x, y);
+    put(L.tile);
     mctx.globalCompositeOperation = 'source-in'; mctx.fillStyle = '#fff'; mctx.fillRect(0, 0, SHEET.w, SHEET.h);
-    put(L.alpha[0], L.alpha[1]);
+    put(L.alpha);
   }
 }
 
-// 背景：whale.html 的水下画面，藏起鲸鱼
+// 背景：whale.html 的水下画面，藏起鲸鱼和浮尘
 async function background() {
   const f = document.createElement('iframe');
   f.style = 'width:1080px;height:2400px;border:0';
@@ -172,7 +178,17 @@ async function background() {
   await sleep(6000);
   w.setTrack(false); w.stage.paused = true;
   let root = w.byName.skull; while (root.parent) root = root.parent;
-  root.traverse((o) => { if (o.isSkinnedMesh) o.visible = false; });
+  root.traverse((o) => { if (o.isSkinnedMesh || o.isPoints) o.visible = false; });      // 浮尘不动就成了脏点，也藏起来
+  // 光柱的位置本来是随机的，这里固定几道（x、z、宽），其余的藏起来
+  const SHAFTS = [[-4.6, -17, 2.6], [-1.5, -22, 2], [1.4, -16, 1.5], [4.4, -20, 3.2]];
+  w.ocean.shafts.forEach((m, i) => {
+    const k = SHAFTS[i];
+    m.visible = !!k;
+    if (!k) return;
+    m.position.set(k[0], 0, k[1]); m.userData.phase = 0;
+    const { width, height } = m.geometry.parameters;
+    m.scale.set(k[2] / width, 36 / height, 1);
+  });
   w.camera.position.set(0, -7, 0); w.camera.lookAt(0, -4.5, -20); w.camera.updateMatrixWorld();
   w.ocean.update(0.033); w.ocean.render();
   const blob = await new Promise((r) => f.contentDocument.getElementById('view').toBlob(r, 'image/jpeg', 0.92));

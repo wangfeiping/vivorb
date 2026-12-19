@@ -20,7 +20,7 @@ mkdirSync(out, { recursive: true });
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.jpg': 'image/jpeg', '.glb': 'model/gltf-binary' };
 // closed GOP：结尾的帧不依赖开头，播放器可以把第一个样本直接接在最后一个后面循环
 const ffmpeg = frames ? null : spawn('ffmpeg', ['-v', 'error', '-y', '-f', 'image2pipe', '-framerate', '30', '-c:v', 'png', '-i', '-',
-  '-vf', 'scale=out_color_matrix=bt709:out_range=tv,format=yuv420p', '-c:v', 'libx265', '-preset', 'veryslow', '-crf', arg('crf') ?? '37.4', '-tag:v', 'hvc1',
+  '-vf', 'scale=out_color_matrix=bt709:out_range=tv,format=yuv420p', '-c:v', 'libx265', '-preset', 'veryslow', '-crf', arg('crf') ?? '36.7', '-tag:v', 'hvc1',
   // 色彩标准写进码流，否则有的解码器按 BT.601 还原，鱼会偏绿；不用 open GOP，见上
   '-x265-params', 'log-level=error:keyint=60:bframes=3:open-gop=0:colorprim=bt709:transfer=bt709:colormatrix=bt709:range=limited',
   '-movflags', '+faststart', path.join(out, 'sardines.mp4')], { stdio: ['pipe', 'inherit', 'inherit'] });

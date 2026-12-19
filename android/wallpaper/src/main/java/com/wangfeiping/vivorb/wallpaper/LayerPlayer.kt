@@ -241,7 +241,7 @@ class LayerPlayer(context: Context, private val surface: Surface, private val on
 
     private companion object {
         const val DIR = "layers"
-        const val TILE_ASPECT = 720f / 1600f
+        const val TILE_ASPECT = 1080f / 2400f
 
         const val VERTEX = """
             attribute vec2 pos;
@@ -258,7 +258,7 @@ class LayerPlayer(context: Context, private val surface: Surface, private val on
             uniform sampler2D backdrop;
             uniform mat4 texMatrix;
             uniform vec2 scale, tilt;
-            const vec2 SHEET = vec2(2160.0, 1600.0);
+            const vec2 SHEET = vec2(1620.0, 2400.0);
 
             vec2 place(float zoom, float shift) {
                 return p * scale * zoom + 0.5 - tilt * vec2(shift, shift * 0.45);
@@ -269,8 +269,8 @@ class LayerPlayer(context: Context, private val surface: Surface, private val on
                 return texture2D(video, (texMatrix * vec4(px.x / SHEET.x, 1.0 - px.y / SHEET.y, 0.0, 1.0)).xy).rgb;
             }
             // 颜色已乘透明度；压缩噪声造成的极小的透明度当作 0
-            vec4 layer(vec2 uv, vec2 at, vec2 alphaAt, vec2 size) {
-                float a = tile(uv, alphaAt, size).g;
+            vec4 layer(vec2 uv, vec2 at, vec2 size, vec2 alphaAt, vec2 alphaSize) {
+                float a = tile(uv, alphaAt, alphaSize).g;
                 float k = smoothstep(0.03, 0.12, a);
                 return vec4(tile(uv, at, size) * k, a * k);
             }
@@ -278,12 +278,12 @@ class LayerPlayer(context: Context, private val surface: Surface, private val on
                 vec2 b = place(0.92, -0.035);
                 vec3 c = texture2D(backdrop, vec2(b.x, 1.0 - b.y)).rgb;
                 vec3 water = vec3(0.0, 0.27, 0.46);
-                vec4 far = layer(place(0.92, -0.035), vec2(1800.0, 0.0), vec2(1800.0, 800.0), vec2(360.0, 800.0));
+                vec4 far = layer(place(0.92, -0.035), vec2(1350.0, 1200.0), vec2(270.0, 600.0), vec2(1350.0, 1800.0), vec2(270.0, 600.0));
                 far.rgb = mix(far.rgb, water * far.a, 0.45);
                 c = c * (1.0 - 0.8 * far.a) + far.rgb * 0.8;
-                vec4 mid = layer(place(0.95, 0.018), vec2(0.0), vec2(720.0, 0.0), vec2(720.0, 1600.0));
+                vec4 mid = layer(place(0.95, 0.018), vec2(0.0), vec2(1080.0, 2400.0), vec2(1080.0, 0.0), vec2(540.0, 1200.0));
                 c = c * (1.0 - mid.a) + mid.rgb;
-                vec4 near = layer(place(0.78, 0.105), vec2(1440.0, 0.0), vec2(1440.0, 800.0), vec2(360.0, 800.0));
+                vec4 near = layer(place(0.78, 0.105), vec2(1080.0, 1200.0), vec2(270.0, 600.0), vec2(1080.0, 1800.0), vec2(270.0, 600.0));
                 c = c * (1.0 - near.a) + near.rgb;
                 gl_FragColor = vec4(c, 1.0);
             }"""
