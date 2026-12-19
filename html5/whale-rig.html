@@ -8,7 +8,7 @@
   :root { color-scheme: dark; }
   html, body { margin: 0; height: 100%; overflow: hidden; background: #0b1520;
     font: 14px/1.5 system-ui, -apple-system, "PingFang SC", "Noto Sans CJK SC", sans-serif; color: #dce6ee; }
-  #view { position: fixed; inset: 0; display: block; }
+  #view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }   /* 必须写明宽高：否则高分屏上按像素尺寸显示，画面放大、手指位置对不上 */
   .panel { position: fixed; top: 12px; left: 12px; width: 264px; max-height: calc(100% - 24px); overflow-y: auto; overflow-x: hidden;
     box-sizing: border-box; padding: 12px 14px; background: rgba(12, 24, 36, .8);
     border: 1px solid rgba(255,255,255,.08); border-radius: 10px; backdrop-filter: blur(6px); user-select: none; }
@@ -46,7 +46,7 @@
   #loading .fill { height: 100%; width: 0; background: #5fb2e8; transition: width .15s; }
   #error { color: #ff8a80; max-width: 420px; text-align: center; }
   .off { opacity: .4; pointer-events: none; }
-  .act-btn { min-width: 76px; }
+  .act-btn, .splash-btn { min-width: 76px; }
 </style>
 <script type="importmap">
 { "imports": {
@@ -88,6 +88,8 @@
   <div class="row"><span>侧身急转</span><button class="act-btn" data-act="turn" title="海面下侧翻、扬起胸鳍，绕一圈后翻回正面">▶ 预览</button></div>
   <div class="row"><span>翻身</span><button class="act-btn" data-act="roll" title="沿直线游，同时以身体为轴翻转一圈">▶ 预览</button></div>
   <div class="row"><span>睡眠</span><button class="act-btn" data-act="log" title="海面上漂着休息（logging）：背部露出水面，像一根横躺的原木；随浪起伏，隔一阵浮出换气">▶ 预览</button></div>
+  <div class="row"><span>水花飞溅</span><button class="splash-btn" id="b-splash" title="水花溅到屏幕上；拖动手指或鼠标擦掉水滴，擦干以后才能再转动镜头">▶ 溅水花</button></div>
+  <div class="stat" id="i-lens" hidden></div>
   <div class="row"><label for="o-time">时间</label><input type="range" id="o-time" min="0" max="8" step="0.01" value="0"><output id="v-time">0.0s</output></div>
   <div class="row"><label for="o-rate">播放速度</label><input type="range" id="o-rate" min="0.1" max="1.5" step="0.05" value="1"><output id="v-rate">1.00</output></div>
   <div class="row"><label for="o-loop">循环播放</label><input type="checkbox" id="o-loop" checked></div>
@@ -128,6 +130,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { OceanEnvironment } from './env/ocean.js';
 import { DEFAULT_HOUR, formatHour } from './env/daylight.js';
+import { LensWater } from './env/lens-water.js';
 
 const MODEL_URL = './models/humpback-whale-rigged.glb';
 const $ = (id) => document.getElementById(id);
@@ -657,6 +660,14 @@ function updateControls() {
   camera.lookAt(controls.target);
 }
 
+// ------------------------------------------------------------ 水花飞溅到屏幕上（单独一项，任何动作、静止姿势时都可以用），见 env/lens-water.js
+const lens = new LensWater(renderer);
+$('b-splash').addEventListener('click', () => lens.splash());
+setInterval(() => {
+  const text = lens.wet || lens.fog > 0 ? `屏幕水滴 ${Math.round(lens.coverage * 100)}%${lens.fog > 0 ? ' · 起雾' : ''} · 拖动擦掉` : '';
+  if ($('i-lens').textContent !== text) { $('i-lens').textContent = text; $('i-lens').hidden = !text; }
+}, 200);
+
 const clock = new THREE.Clock();
 renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.1);
@@ -665,6 +676,7 @@ renderer.setAnimationLoop(() => {
   updateControls();
   if (boneLines) { model.updateMatrixWorld(true); if (boneLines.visible) updateSkeletonView(); }
   if (ocean.enabled) ocean.render(); else renderer.render(scene, camera);
+  lens.render();
 });
 
 // 供以后开发和调试：在控制台用 whale.bones / whale.byName['Ca10'] 访问骨骼
@@ -719,7 +731,7 @@ setInterval(() => {
 }, 100);
 
 window.whale = { get bones() { return bones; }, get byName() { return byName; }, get mixer() { return mixer; },
-  get breachAction() { return breachAction; }, actions, selectAction, enterBreach, exitBreach, ocean, setView, THREE };
+  get breachAction() { return breachAction; }, actions, selectAction, enterBreach, exitBreach, ocean, lens, camera, setView, THREE };
 </script>
 </body>
 </html>
