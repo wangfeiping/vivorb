@@ -51,12 +51,16 @@ android/
 
 ```sh
 cd android
-./gradlew assembleDebug            # app/build/outputs/apk/debug/app-debug.apk
+./gradlew assembleDebug            # 开发调试：app/build/outputs/apk/debug/
+./gradlew assembleBeta             # 内测包，发给人安装试用：app/build/outputs/apk/beta/
 ./gradlew :commerce:testDebugUnitTest lintDebug
 ./gradlew assembleRelease          # 未签名，签名见下
 ```
 
-调试版的应用 ID 是 `com.wangfeiping.vivorb.debug`，商店和广告是模拟的（弹对话框，不扣款），
+安装包的文件名是 `vivorb-版本名-构建类型.apk`，不要手工改名。版本名取自 `*-android` 标签之后的提交次数（如 `0.1.13`）；
+有未提交的改动时自动加上构建时间（如 `0.1.13-dev.12191540`）。发出去的包一律用 `assembleBeta`，不临时改构建设置或素材。
+
+调试版和内测版的应用 ID 是 `com.wangfeiping.vivorb.debug`（可以互相覆盖安装），商店和广告是模拟的（弹对话框，不扣款），
 可以用 `-Pvivorb.simulateCommerce=false` 改用真的 Play 结算和 AdMob。
 
 ## 上架前要做的
