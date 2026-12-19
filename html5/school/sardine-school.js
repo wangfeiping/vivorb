@@ -71,6 +71,10 @@ function patchSwimMaterial(mat, len, zHead, tint) {
 }
 
 // ------------------------------------------------------------ 群体
+// snapshot / restore 用：每条鱼的状态 [数组名, 每条鱼几个数]，整群的位置和方向
+const FISH_STATE = [['pos', 3], ['vel', 3], ['fwd', 3], ['phase', 1], ['amp', 1], ['bend', 1], ['roll', 1], ['fear', 1], ['startle', 1], ['seed', 1]];
+const GROUP_STATE = ['center', 'heading', '_target', '_ballCenter', '_centroid'];
+
 export class SardineSchool {
   constructor(opts = {}) {
     this.capacity = opts.count ?? 1000;                 // 最多的鱼数（实例缓冲区的大小）
@@ -174,6 +178,31 @@ export class SardineSchool {
     if (i === j || j < 0) { this.count = Math.max(this.count, 0); return; }
     for (const a of [this.pos, this.vel, this.acc, this.fwd]) { a[i * 3] = a[j * 3]; a[i * 3 + 1] = a[j * 3 + 1]; a[i * 3 + 2] = a[j * 3 + 2]; }
     for (const a of [this.phase, this.amp, this.bend, this.roll, this.fear, this.fear2, this.startle, this.seed, this.lod]) a[i] = a[j];
+  }
+
+  // 整群鱼现在的状态（可以转成 JSON），restore 后接着游；两边的 capacity、fishLength 要相同
+  snapshot() {
+    const fish = {};
+    for (const [k, size] of FISH_STATE) {
+      const b = new Uint8Array(this[k].buffer, 0, this.count * size * 4);
+      let s = '';
+      for (let i = 0; i < b.length; i += 8192) s += String.fromCharCode(...b.subarray(i, i + 8192));
+      fish[k] = btoa(s);
+    }
+    const t = this.travel;
+    return { count: this.count, fish, state: this.state, calmTime: this.calmTime, time: this.time,
+      travel: t && { target: t.target.toArray(), speed: t.speed, t: t.t, limit: t.limit },
+      at: Object.fromEntries(GROUP_STATE.map((k) => [k, this[k].toArray()])) };
+  }
+  restore(s) {
+    this.count = Math.min(s.count, this.capacity);
+    for (const [k, size] of FISH_STATE) {
+      const b = Uint8Array.from(atob(s.fish[k]), (c) => c.charCodeAt(0));
+      this[k].set(new Float32Array(b.buffer).subarray(0, this.count * size));
+    }
+    this.state = s.state; this.calmTime = s.calmTime; this.time = s.time;
+    for (const k of GROUP_STATE) this[k].fromArray(s.at[k]);
+    this.travel = s.travel && { ...s.travel, target: new THREE.Vector3().fromArray(s.travel.target) };
   }
 
   // ---------------------------------------------------------- 初始化

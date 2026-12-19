@@ -1386,6 +1386,15 @@ function showHunt() {
 }
 function setHuntMode(m) { hunt.mode = m; hunt.t = 0; showHunt(); }
 
+async function loadSchool() {
+  if (school) return;
+  const s = new SardineSchool({ count: SCHOOL_N, wander: 0.3 });
+  await s.load(SCHOOL_URL);
+  for (const m of s.meshes) patchFish(m.material);
+  scene.add(s.object);
+  school = s;
+}
+
 async function startHunt() {
   if (!model) return;
   // 捕食进行中：沙丁鱼按钮切换鱼群跟踪
@@ -1398,11 +1407,7 @@ async function startHunt() {
   if (!school) {
     setHuntMode('load');
     try {
-      const s = new SardineSchool({ count: SCHOOL_N, wander: 0.3 });
-      await s.load(SCHOOL_URL);
-      for (const m of s.meshes) patchFish(m.material);
-      scene.add(s.object);
-      school = s;
+      await loadSchool();
     } catch (err) {
       console.error(err);
       setHuntMode('off');
@@ -1683,6 +1688,46 @@ function updateHunt(dt, c) {
   } else if (hunt.mode !== 'arrive') hunt.k = Math.min(1, hunt.k + dt / HUNT.fadeIn);
 }
 
+// ------------------------------------------------------------ 快照：录制用的另一份画面接着这里的状态往下演
+// （鱼群、捕食、自由游动、镜头；航线上的动作由时钟决定，不用存）。两份画面的 fish 参数要相同
+const packState = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, v?.isVector3 ? v.toArray() : v === Infinity ? 'inf' : v]));
+function unpackState(o, s) {
+  for (const [k, v] of Object.entries(s)) { if (o[k]?.isVector3) o[k].fromArray(v); else o[k] = v === 'inf' ? Infinity : v; }
+}
+function snapshot() {
+  const hunting = school && hunt.mode !== 'off' && hunt.mode !== 'load';
+  return {
+    offset: camera.position.clone().sub(controls.target).toArray(), target: controls.target.toArray(),
+    track: { on: track.on, dist: track.dist, splitOn: track.splitOn, k: track.k },
+    mouth: packState(mouth), lightBoost,
+    hunt: hunting ? { hunt: packState(hunt), dyn: packState(dyn), follow: packState(follow), school: school.snapshot() } : null,
+  };
+}
+async function restore(s) {
+  if (s.hunt) await loadSchool();
+  // 以下在同一帧里完成，中间状态不会画出来
+  unpackState(mouth, s.mouth);
+  lightBoost = s.lightBoost;
+  if (s.hunt) {
+    school.restore(s.hunt.school);
+    school.object.visible = true;
+    unpackState(hunt, s.hunt.hunt);
+    unpackState(dyn, s.hunt.dyn);
+    if (hunt.k > 0) blendState(tl, dynState(tl.c, dst), smooth(hunt.k, 0, 1), st);
+  }
+  // 跟踪鲸鱼时，镜头相对鲸鱼现在的位置放（等待录制期间它在航线上又游了一段）
+  const place = () => {
+    if (s.track.on) controls.target.set(st.x, st.y, st.z); else controls.target.fromArray(s.target);
+    camera.position.fromArray(s.offset).add(controls.target);
+  };
+  place();
+  setTrack(s.track.on);
+  place();                                               // setTrack 会重新取景，再放一次
+  Object.assign(track, s.track);
+  if (s.hunt) { unpackState(follow, s.hunt.follow); showHunt(); }
+  stalled = true;                                        // 位置跳了一下，不算出入水
+}
+
 // ------------------------------------------------------------ 水下灯光
 // 灯光按钮：水下的水色、雾、曝光、阳光、环境光与 sardine-school.html 相同（明亮的蓝色海水），
 // 鲸鱼和鱼身上不再按深度变暗；约 1.5 秒渐变过去，再按一次渐变回自然光照。只影响水下画面
@@ -1951,7 +1996,7 @@ window.whale = { get bones() { return bones; }, get byName() { return byName; },
   breachVariant, breachHeights, TURN, ROLL, ACT, ACT_SLOTS, actionsOf, turnAt, rollAt, diveAt, LOG, sleepOf, sleepAt, absT,
   get breachTime() { return breachTime; },
   setBreachTime(min) { if (Number.isInteger(min) && min >= 0 && min < 1440) breachTime = min; },
-  stage, hunt, dyn, mouth, startHunt, follow, track, setTrack, setBodyScale(k) { bodyScale = k; }, setLamp(on) { if (lamp.on !== on) $('lamp').click(); },
+  stage, hunt, dyn, mouth, startHunt, loadSchool, snapshot, restore, follow, track, setTrack, setBodyScale(k) { bodyScale = k; }, setLamp(on) { if (lamp.on !== on) $('lamp').click(); },
   trackPts: () => trackPts ?? [], get st() { return st; }, colPts: () => colPts, colCaps: () => colCaps, pushOutOfWhale, get school() { return school; } };
 if (stage.name) import('./game/app.js').catch((err) => { console.error(err); emit('error', String(err)); });
 </script>

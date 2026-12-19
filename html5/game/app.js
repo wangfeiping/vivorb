@@ -63,14 +63,24 @@ function hitWhale(x, y) {
 
 // ------------------------------------------------------------ 壁纸、屏保、录制：只有画面
 async function startWallpaper() {
+  // 录制（?record=1）：接着游戏里按下录制时的场景、镜头、鲸鱼和鱼群往下演（见 record()）
+  const view = new URLSearchParams(location.search).has('record') ? await call('recording.view') : null;
   const apply = async () => {
     const [config, saved, perks] = await Promise.all([call('wallpaper.config'), call('game.load'), call('commerce.perks')]);
-    applyScene(config.scene, perks);
+    applyScene(view?.scene ?? config.scene, perks);
     applyBreachTime(config);
     whale.setBodyScale(F.sizeOf(F.activeWhale(F.restore(saved, Date.now()))));
   };
   await Promise.all([ready, apply()]);
-  whale.setTrack(true);
+  if (view) {
+    // 先把镜头放好再等灯光渐变（1.5 秒）：这段时间里不会出现默认角度的画面
+    await whale.restore(view.state);
+    await new Promise((res) => setTimeout(res, 2000));
+    await whale.restore(view.state);                     // 鱼群和鲸鱼回到按下录制的那一刻
+    // 画面要经过好几帧才真正显示出来：多等一会儿，免得切换前的旧画面成为视频的第一帧
+    const t0 = performance.now();
+    for (let n = 0; n < 30 || performance.now() - t0 < 500; n++) await new Promise((res) => requestAnimationFrame(res));
+  } else whale.setTrack(true);
   on('wallpaper.changed', apply);
   // 双击放出一群沙丁鱼；拖动转镜头由 whale.html 处理
   let last = 0;
@@ -277,9 +287,9 @@ async function startGame() {
             whale.setBreachTime(hh * 60 + mm);
             toast(`每天 ${timeText(hh * 60 + mm)} 完整跃身`);
           }) }))),
-      row('录制视频', s.clip ? `已有 ${s.clip.seconds} 秒，${s.clip.width}×${s.clip.height}` : `${RECORD_SECONDS} 秒，${s.hd ? '高清' : '标清（会员可录高清）'}`,
+      row('录制视频', `接着游戏里现在的画面录。${s.clip ? `已有 ${s.clip.seconds} 秒，${s.clip.width}×${s.clip.height}` : `${RECORD_SECONDS} 秒，${s.hd ? '高清' : '标清（会员可录高清）'}`}`,
         h('button', { onclick: run(record) }, s.clip ? '重录' : '录制'),
-        s.clip && h('button', { onclick: run(async () => { await call('wallpaper.export'); toast('已保存到相册的 Movies/Whale'); }) }, '导出')),
+        s.clip && h('button', { onclick: run(async () => { await call('wallpaper.export'); toast('已保存到相册的 Movies/Vivorb'); }) }, '导出')),
       h('button', { class: 'wide', onclick: run(() => call('wallpaper.install')) }, s.installed ? '重新设置桌面壁纸' : '设为桌面壁纸'),
       h('button', { class: 'wide plain', onclick: run(() => call('wallpaper.screensaver')) }, '设为屏保')];
   }
@@ -292,11 +302,14 @@ async function startGame() {
   });
   async function record() {
     closeSheet();
+    while (whale.hunt.mode === 'load') await new Promise((res) => setTimeout(res, 50));   // 鱼群模型还在加载
+    const view = { scene: scene.id, state: whale.snapshot() };
     recording = true; whale.stage.paused = true;         // 录制用另一份画面，暂停这里的渲染，把显卡让给它
     progress.querySelector('i').style.width = '0';
     progress.hidden = false;
     try {
-      await call('wallpaper.record', { seconds: RECORD_SECONDS });
+      await commit();                                    // 录制的画面从存档读鲸鱼的体型
+      await call('wallpaper.record', { seconds: RECORD_SECONDS, view });
     } finally {
       recording = false; whale.stage.paused = false; progress.hidden = true;
       await openSheet(wallpaperSheet);

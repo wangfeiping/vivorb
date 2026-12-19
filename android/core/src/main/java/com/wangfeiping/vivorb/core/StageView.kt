@@ -26,6 +26,7 @@ import org.json.JSONObject
 enum class StageKind(val query: String, val fps: Int) {
     GAME("stage=game&dpr=1.75&fish=1500", 60),
     WALLPAPER("stage=wallpaper&dpr=1.5&fish=1000", 30),
+    RECORDING("stage=wallpaper&record=1&dpr=1.75&fish=1500", 30),     // 清晰度、鱼的数量必须与游戏相同
 }
 
 /** 由 Application 实现：把各子系统的桥接模块交给舞台。游戏界面传入 [activity]，壁纸和屏保为 null。 */

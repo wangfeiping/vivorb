@@ -46,7 +46,7 @@ class WallpaperModule(private val system: WallpaperSystem, private val activity:
                 system.config = WallpaperConfig(params.optString("scene").ifEmpty { config.scene }, mode, breachTime)
                 null
             }
-            "record" -> record(params.optInt("seconds", 15).coerceIn(3, 60))
+            "record" -> record(params.optInt("seconds", 15).coerceIn(3, 60), params.getJSONObject("view"))
             "cancelRecording" -> recording?.cancel()
             "export" -> system.export()
             "install" -> system.install(requireActivity())
@@ -55,10 +55,10 @@ class WallpaperModule(private val system: WallpaperSystem, private val activity:
         }
     }
 
-    private suspend fun record(seconds: Int) = coroutineScope {
+    private suspend fun record(seconds: Int, view: JSONObject) = coroutineScope {
         check(recording == null) { "正在录制" }
         requireActivity()
-        val job = async { system.record(seconds) { phase, value -> emit("wallpaper.progress", mapOf("phase" to phase, "value" to value)) } }
+        val job = async { system.record(seconds, view) { phase, value -> emit("wallpaper.progress", mapOf("phase" to phase, "value" to value)) } }
         recording = job
         try {
             job.await()

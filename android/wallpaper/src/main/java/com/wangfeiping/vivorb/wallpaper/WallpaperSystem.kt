@@ -19,6 +19,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import java.io.File
 
 /**
@@ -94,15 +95,15 @@ class WallpaperSystem(context: Context, private val hdAllowed: () -> Boolean) {
     fun removeListener(fn: () -> Unit) = listeners.remove(fn)
     private fun changed() = listeners.toList().forEach { it() }
 
-    /** 录制 [seconds] 秒的壁纸画面（与手机屏幕同样的宽高比），成功后替换原来的视频。 */
-    suspend fun record(seconds: Int, progress: (phase: String, value: Float) -> Unit) = recordLock.withLock {
+    /** 录制 [seconds] 秒游戏里现在的画面 [view]（与手机屏幕同样的宽高比），成功后替换原来的视频。 */
+    suspend fun record(seconds: Int, view: JSONObject, progress: (phase: String, value: Float) -> Unit) = recordLock.withLock {
         val screen = screenSize()
         val short = if (hd) 1080 else 720
         val scale = short.toFloat() / minOf(screen.widthPixels, screen.heightPixels)
         val long = (maxOf(screen.widthPixels, screen.heightPixels) * scale / 16).toInt() * 16   // 编码器偏好 16 的倍数
         val tmp = File(dir, "clip.tmp.mp4")
         try {
-            SceneRecorder(app, tmp, short, long, (screen.densityDpi * scale).toInt()).record(seconds, progress)
+            SceneRecorder(app, tmp, short, long, (screen.densityDpi * scale).toInt(), view).record(seconds, progress)
             withContext(Dispatchers.IO) { check(tmp.renameTo(clipFile)) { "保存视频失败" } }
         } finally {
             tmp.delete()

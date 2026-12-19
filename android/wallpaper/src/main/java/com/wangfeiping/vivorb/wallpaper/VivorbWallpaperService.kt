@@ -19,7 +19,8 @@ class VivorbWallpaperService : WallpaperService() {
         private var width = 0
         private var height = 0
         private var crashes = 0
-        private val onChange = { restart() }
+        private var videoFailed = false
+        private val onChange = { videoFailed = false; restart() }
 
         override fun onCreate(surfaceHolder: SurfaceHolder) {
             super.onCreate(surfaceHolder)
@@ -55,8 +56,8 @@ class VivorbWallpaperService : WallpaperService() {
             val holder = holder ?: return
             val clip = system.clip
             try {
-                if (system.config.mode == WallpaperConfig.Mode.VIDEO && clip != null) {
-                    video = ClipPlayer(clip.file, holder.surface)
+                if (system.config.mode == WallpaperConfig.Mode.VIDEO && clip != null && !videoFailed) {
+                    video = ClipPlayer(clip.file, holder.surface) { videoFailed = true; restart() }    // 放不了就改为实时渲染
                 } else {
                     live = VirtualStage(this@VivorbWallpaperService, holder.surface, width, height, densityDpi()).also {
                         it.stage.onCrash = { if (++crashes <= 3) restart() }
