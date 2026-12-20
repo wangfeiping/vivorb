@@ -326,6 +326,40 @@ def tail_straighten(names):
     return out
 
 
+
+def fin_arc_weights(arm_ob, start):
+    """各节在弧上的长度（鳍根起 start 以外的部分，沿鳍的长轴量）/ 弧的总长（桡骨 + 腕骨 + 第三指）。
+    鳍根 = 肩胛骨末端，鳍尖 = 第三指末端；尺骨用桡骨的值（与 whale.html 的 finReach 相同）"""
+    bs = arm_ob.data.bones
+    out = {}
+    for s in ('L', 'R'):
+        g = bs[f'scapula_{s}'].tail_local
+        axis = bs[f'digit3_8_{s}'].tail_local - g
+        fl = axis.length
+        axis = axis.normalized()
+        s0 = start * fl
+
+        def on_arc(n):
+            b = bs[n]
+            return max(0.0, (b.tail_local - g).dot(axis) - max((b.head_local - g).dot(axis), s0))
+        names = [n for n, m in META.items() if n.endswith('_' + s) and m['group'] in ('carpus', 'digit')]
+        chain = [f'radius_{s}', f'carpus_{s}'] + [n for n in names if n.startswith('digit3_')]
+        total = sum(on_arc(n) for n in chain)
+        for n in names + [f'radius_{s}']:
+            out[n] = on_arc(n) / total
+        out[f'ulna_{s}'] = out[f'radius_{s}']
+    return out
+
+
+
+def fin_blade(arm_ob, s):
+    """鳍面法线 n = 弦（第二指 → 第五指，鳍中段）× 长轴 d（腕骨 → 第三指第 6 节），都是单位向量"""
+    bs = arm_ob.data.bones
+    d = (bs[f'digit3_6_{s}'].head_local - bs[f'carpus_{s}'].head_local).normalized()
+    n = (bs[f'digit2_2_{s}'].head_local - bs[f'digit5_2_{s}'].head_local).cross(d).normalized()
+    return n, d
+
+
 ctx = {
     'com': spine_pt(frac_y(0.40)),                    # 转动中心：重心附近的脊柱点
     'spine': [d[0] for d in vert_defs],               # C1 … Ca21
@@ -335,6 +369,10 @@ ctx = {
                 for s in ('L', 'R')},
     'fin_parts': {s: [n for n, m in META.items() if n.endswith('_' + s) and m['group'] in ('carpus', 'digit')]
                   for s in ('L', 'R')},
+    # 翻身时横着的胸鳍弯成弧：各节（前臂、腕骨、指骨）在弧上的长度占比（见 fin_arc_weights）
+    'fin_arc_w': fin_arc_weights(arm_ob, whale_actions.ROLL_ARC_FROM),
+    # 静止姿势下胸鳍的鳍面法线和长轴（翻身时划水的胸鳍绕自己的长轴转要用长轴；与 whale.html 的 finLong 相同）
+    'fin_blade': {s: fin_blade(arm_ob, s) for s in ('L', 'R')},
 }
 actions = whale_actions.bake_all(arm_ob, ctx, scene)
 for name, length, nf in actions:

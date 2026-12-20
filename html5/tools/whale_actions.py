@@ -200,7 +200,11 @@ def turn(t, ctx):
 # ---------------------------------------------------------------- 翻身（roll）
 # 照实拍：沿直线照常向前游，同时以身体为轴整个翻转一圈（360°），中途腹部朝上。胸鳍：
 #   先朝上翻起的一侧的胸鳍几乎垂直于身体伸出（微微向后顺着身体，远端带一点自然的弧度），像舵一样控制翻转的方向；
-#   另一侧的胸鳍收拢、几乎贴着身体向后，不停地沿体侧滑动并随之扭转（像划桨），提供翻转身体的力量。
+#   另一侧的胸鳍收拢、几乎贴着身体向后，不停地沿体侧上下滑动（像划桨），提供翻转身体的力量：
+#   向下压时鳍面转平、上沿向内向下压，迎着水，看上去在用力往下压（整根鳍被水顶得微微向上弯）；
+#   滑回来时整根鳍收回贴着身体、朝后，鳍面转到顺着体轴，侧边切开水流，不再横着挡水。
+#   横着的胸鳍不是僵直的：从鳍根起四分之一处开始顺着胸围横向弯成一道弧（鳍尖朝腹部中线收），随身体的起伏一弯一弯（与摆尾同步），翻转时还被水压向翻转的反方向
+#   （转得越快弯得越多）；鳍尖部位一直微微摆动（只有鳍尖，身体和鳍的其余部分不受影响）。
 # 胸鳍先就位（约 1.4 秒），身体再翻；翻转角按 smootherstep 从 0 升到 360°，首尾的角速度为 0；
 # 翻完姿势和开始时一样，胸鳍再回到游弋的位置，前后的游动无缝衔接。摆尾放轻一些，滑行着翻。
 # whale.html 在游弋时随机插入同样的动作（ROLL_* 的数值、包络、胸鳍的方向两边相同）。
@@ -210,14 +214,28 @@ ROLL_T = 12.0            # 翻身的时长（含胸鳍就位、收回）
 ROLL_LEN = ROLL_T + 2 * ROLL_LEAD
 ROLL_SPIN = (0.12, 0.92)  # 身体翻转所占的进度区间
 # 胸鳍指向（glTF 坐标、左鳍：+X 向外，+Y 向上，+Z 向头；右鳍 X 取反）。静止时约为 (0.78, -0.53, -0.33)
-ROLL_FIN_LEAD = (0.2, -0.95, -0.2)      # 掌舵：几乎垂直于身体朝下，微微向后顺着身体
-ROLL_LEAD_BEND = (-0.4, 0.0, -0.9)      # 掌舵的胸鳍远端向后、向身体弯
-ROLL_LEAD_CURL = 0.35                   # 弯曲（每节 / 6）
 ROLL_FIN_PADDLE = (0.24, -0.3, -0.92)   # 贴着身体向后
-ROLL_LEAD_TWIST = 0.3    # 横在胸前的胸鳍前缘上仰（弧度）
 ROLL_SCULL_F = 0.35      # 划水频率（赫兹）
-ROLL_SCULL_SWEEP = 0.7   # 划水：鳍尖沿体侧上下滑动的幅度（弧度）
-ROLL_SCULL_TWIST = 0.45  # 划水：随之绕鳍的长轴扭转的幅度（弧度，比摆动超前 90°）
+# 划水的胸鳍照手掌划水（与 whale.html 的 ROLL 相同）：手背 = 黑色的背面，始终朝前；手心 = 白色的腹面，从不朝前
+#   推水：鳍从外上方（SCULL_UP）绕一根固定的轴摆到下后方（SCULL_DOWN），白色的一面在前、正对着运动方向向后推水，整根鳍微微向后弯
+#   收回：沿同一条路摆回去，同时绕鳍的长轴侧过来：白色朝着身体、鳍面顺着水流，侧边在前
+# 坐标是 glTF 的（X 朝鲸鱼的左边、Y 朝上、Z 朝头；左鳍，右鳍 X 取反）
+ROLL_SCULL_UP = (0.9, 0.15, 0.05)        # 推水开始：朝外伸出、略朝前
+ROLL_SCULL_DOWN = (0.15, -0.45, -0.88)   # 推水结束：贴着身体朝后、朝下（两者相差约 90°）
+ROLL_SCULL_FEATHER_W = 0.55              # 侧过来 feather = smootherstep((cos − m + W) / 2W)，推水时 0、收回时 1
+ROLL_SCULL_FEATHER_LAG = 0.4             # m = −(LAG × (1 + sin) + LEAD × (1 − sin)) / 2：开始推水时推迟一点
+ROLL_SCULL_FEATHER_LEAD = 0.6            # 推水快结束时提前一点
+ROLL_SCULL_WHITE_OFF = 0.2               # 收回时白色朝向 −mg × 体轴 × (d + mg × OFF × X)
+ROLL_SCULL_LIFT = (0.0, 0.6, -0.8)       # 推水时鳍尖微微抬向的方向：向后上方（左右相同）
+ROLL_SCULL_PRESS = 0.4                   # 鳍尖抬起的弯曲（推水中段最大，合计弧度；分摊到腕骨和第三指 8 节共 9 个关节）
+# 横着的胸鳍从鳍根起 ROLL_ARC_FROM 处开始顺着胸围横向弯成一道弧（绕体轴，鳍尖朝腹部中线收；从那里到鳍尖曲率处处相同，合计的弧度如下）：
+ROLL_ARC_FROM = 0.25     # 弧开始的位置（鳍根到鳍尖的比例；各节的占比由 build_whale_rig.py 的 fin_arc_weights 算好放在 ctx）
+ROLL_LEAD_LAG = 0.35     # 横着的胸鳍整根落后于身体翻转的角度（转得最快时，弧度）
+ROLL_LEAD_FLEX = 1.1     # 再弯成弧（转得最快时，合计弧度）
+ROLL_LEAD_WAVE = 0.2     # 随身体的起伏弯曲（与摆尾同步的幅度）
+ROLL_TIP_SWAY = 0.15     # 鳍尖摆动（只有鳍尖最后几节）：每节的幅度（弧度）
+ROLL_TIP_F = 0.6         # 鳍尖摆动的频率（赫兹）
+ROLL_TIP_LAG = 1.2       # 鳍尖摆动往鳍尖的相位落后（弧度）
 ROLL_FOLD = 0.15         # 胸鳍整体弯曲
 ROLL_STROKE = 0.4        # 摆尾幅度减小的比例（滑行着翻）
 ROLL_SIDE = 1            # +1 = 向左侧翻（左侧 +X 先朝下，右鳍横在胸前），-1 = 向右
@@ -231,6 +249,23 @@ def roll_env(u):
 def roll_angle(u):
     """翻转角（弧度，0 → 2π）"""
     return 2 * math.pi * smootherstep((u - ROLL_SPIN[0]) / (ROLL_SPIN[1] - ROLL_SPIN[0]))
+
+
+def roll_rate(u):
+    """翻转的快慢 0–1（roll_angle 的导数除以最大值；smootherstep 的导数最大是 1.875）"""
+    x = min(1.0, max(0.0, (u - ROLL_SPIN[0]) / (ROLL_SPIN[1] - ROLL_SPIN[0])))
+    return 16 * x * x * (1 - x) * (1 - x)
+
+
+def fin_reach(name):
+    """胸鳍这一节离鳍根有多远：腕骨 0，每根指头的最后一节 1（名字形如 digit3_8_L）"""
+    if not name.startswith('digit'):
+        return 0.0
+    d, i, s = name[5:].split('_')
+    return int(i) / FIN_DIGIT_COUNT[d]
+
+
+FIN_DIGIT_COUNT = {}   # 每根指头有几节（第一次翻身时从骨骼名里数出来）
 
 
 def gl_to_b(x, y, z):
@@ -257,32 +292,76 @@ def roll(t, ctx):
         rots[name] = [(AX_X, ctx['straighten'][i] + stroke)]
     fold = ROLL_FOLD * env
     scull = 2 * math.pi * ROLL_SCULL_F * t
+    tip = 2 * math.pi * ROLL_TIP_F * t
+    if not FIN_DIGIT_COUNT:
+        for name in ctx['fin_parts']['L']:
+            if name.startswith('digit'):
+                d, i, _ = name[5:].split('_')
+                FIN_DIGIT_COUNT[d] = max(FIN_DIGIT_COUNT.get(d, 0), int(i))
     for s, sg in (('L', -1), ('R', 1)):                          # 左鳍（+X）绕 Y 转负角 = 抬起
         mg = -sg                                                 # whale.html 的左右号（左 = +1）
         lead = mg == -ROLL_SIDE
         r0 = ctx['fin_dir'][s]
-        tx, ty, tz = ROLL_FIN_LEAD if lead else ROLL_FIN_PADDLE
-        r1 = gl_to_b(mg * tx, ty, tz).normalized()
-        ax = r0.cross(r1)
-        lst = [(AX_Y, sg * -0.1 * (1 - env))]
-        swing = env * math.acos(max(-1.0, min(1.0, r0.dot(r1))))
-        if ax.length > 1e-6:
-            lst.append((ax.normalized(), swing))
         curl = None
+        arc = sway = 0.0
+        press = None
         if lead:
-            lst.append((r1, mg * ROLL_LEAD_TWIST * env))
-            # 自然的弧度：弯曲轴（世界）= 鳍的方向 × 弯曲方向，换回肱骨转动之前的方向（与 whale.html 相同）
-            bx, by, bz = ROLL_LEAD_BEND
-            k = r1.cross(gl_to_b(mg * bx, by, bz).normalized()).normalized()
+            # 横着的胸鳍不主动动作，保持游动时的姿势（张开 0.1）：身体翻动时被水拖住、跟不上，被带得横起来并微微弯曲
+            # （与 whale.html 相同）。身体绕 Y 转 +ROLL_SIDE，鳍就相对身体转 −ROLL_SIDE（whale.html 的角度取反：Blender 的 Y = glTF 的 −Z）：
+            # 整根鳍落后 ROLL_LEAD_LAG，再从鳍根起 ROLL_ARC_FROM 处弯成弧（每节分到 arc × 这一节在弧上的长度占比），都乘上翻转的快慢
+            lst = [(AX_Y, sg * -0.1), (AX_Y, -env * ROLL_SIDE * ROLL_LEAD_LAG * roll_rate(u))]
+            arc = -env * (ROLL_SIDE * ROLL_LEAD_FLEX * roll_rate(u) + ROLL_LEAD_WAVE * math.sin(phase - 1.2))
+            sway = -ROLL_TIP_SWAY * env
+            for n in (f'radius_{s}', f'ulna_{s}'):
+                rots[n] = [(AX_Y, arc * ctx['fin_arc_w'][n])]
+        else:
+            r1 = gl_to_b(mg * ROLL_FIN_PADDLE[0], ROLL_FIN_PADDLE[1], ROLL_FIN_PADDLE[2]).normalized()
+            ax = r0.cross(r1)
+            lst = [(AX_Y, sg * -0.1 * (1 - env))]
+            swing = env * math.acos(max(-1.0, min(1.0, r0.dot(r1))))
             if ax.length > 1e-6:
-                k = Quaternion(ax.normalized(), -swing) @ k
-            curl = (k, ROLL_LEAD_CURL * env / 6)
-        else:                                                    # 划水：沿体侧滑动（绕横轴，左右相同）+ 扭转（绕鳍的长轴）
-            lst.append((AX_X, ROLL_SCULL_SWEEP * env * math.sin(scull)))
-            lst.append((r1, mg * ROLL_SCULL_TWIST * env * math.cos(scull)))
+                lst.append((ax.normalized(), swing))
+            # 划水一圈（scull 从 0 到 2π）：cos < 0 时推水（p 从 0 到 1：鳍从 SCULL_UP 摆到 SCULL_DOWN），cos > 0 时收回
+            c, sn = math.cos(scull), math.sin(scull)
+            p = (1 - sn) / 2
+            s_up = gl_to_b(mg * ROLL_SCULL_UP[0], ROLL_SCULL_UP[1], ROLL_SCULL_UP[2]).normalized()
+            s_dn = gl_to_b(mg * ROLL_SCULL_DOWN[0], ROLL_SCULL_DOWN[1], ROLL_SCULL_DOWN[2]).normalized()
+            s_ax = s_up.cross(s_dn).normalized()                     # 摆动的轴（手腕）
+            dd = Quaternion(s_ax, p * math.acos(max(-1.0, min(1.0, s_up.dot(s_dn))))) @ s_up   # 鳍的方向 d
+            # 白色一面的朝向：推水时 = 运动方向 A × d；收回时 = 朝身体、垂直于体轴（glTF 的 Z 在 Blender 里是 −Y）
+            w_p = s_ax.cross(dd).normalized()
+            w_r = -mg * Vector((0.0, -1.0, 0.0)).cross(dd + mg * ROLL_SCULL_WHITE_OFF * Vector((1.0, 0.0, 0.0)))
+            w_r = (w_r - w_r.dot(dd) * dd).normalized()
+            fm = -(ROLL_SCULL_FEATHER_LAG * (1 + sn) + ROLL_SCULL_FEATHER_LEAD * (1 - sn)) / 2
+            feather = smootherstep((c - fm + ROLL_SCULL_FEATHER_W) / (2 * ROLL_SCULL_FEATHER_W))
+            beta = math.atan2(w_p.cross(w_r).dot(dd), w_p.dot(w_r))
+            nn = -mg * (Quaternion(dd, feather * beta) @ w_p)        # 法线 n：白色在 −mg × n 一侧
+            # 从现在的转动 D 转到目标：先把长轴转到 d，再绕 d 拧到法线 n；两步都乘上 env（拆成两步：一次转接近 180° 时转轴会换边）
+            dq = Quaternion()
+            for axis, ang in lst:
+                dq = Quaternion(axis.normalized(), ang) @ dq
+            d0 = (dq @ ctx['fin_blade'][s][1]).normalized()
+            n0 = dq @ ctx['fin_blade'][s][0]
+            q1 = d0.rotation_difference(dd)
+            n1 = q1 @ n0
+            tau = math.atan2(n1.cross(nn).dot(dd), n1.dot(nn))
+            a1 = math.acos(max(-1.0, min(1.0, d0.dot(dd))))
+            k1 = d0.cross(dd)
+            if k1.length > 1e-6:
+                k1.normalize()
+                lst.append((k1, env * a1))
+                d0 = Quaternion(k1, env * a1) @ d0
+            lst.append((d0.normalized(), env * tau))
+            # 推水：鳍尖微微向后上方抬起（远端的腕骨和指骨往 ROLL_SCULL_LIFT 弯，绕 d × LIFT；转轴换回静止姿势的方向）
+            lift = gl_to_b(*ROLL_SCULL_LIFT).normalized()
+            k = ctx['fin_blade'][s][1].rotation_difference(dd).inverted() @ dd.cross(lift).normalized()
+            press = (k, ROLL_SCULL_PRESS * env * ((1 - c) / 2) ** 2 / 9)
         rots[f'humerus_{s}'] = lst
         for name in ctx['fin_parts'][s]:
-            rots[name] = [(AX_Y, sg * fold / 6)] + ([curl] if curl else [])
+            f = fin_reach(name)
+            # 鳍尖摆动只在每根指头的最后几节
+            a = sg * fold / 6 + arc * ctx['fin_arc_w'][name] + sway * smoothstep(0.6, 1, f) * math.sin(tip - ROLL_TIP_LAG * f)
+            rots[name] = [(AX_Y, a)] + ([curl] if curl else []) + ([press] if not lead else [])
     return body, rots
 
 
