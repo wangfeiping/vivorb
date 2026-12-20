@@ -94,7 +94,7 @@
   <div class="row"><span>侧身急转</span><button class="act-btn" data-act="turn" title="海面下侧翻、扬起胸鳍，绕一圈后翻回正面">▶ 预览</button></div>
   <div class="row"><span>翻身</span><button class="act-btn" data-act="roll" title="沿直线游，同时以身体为轴翻转一圈">▶ 预览</button></div>
   <div class="row"><span>拍尾</span><button class="act-btn" data-act="lobtail" title="Lobtailing：头朝下、抬起尾鳍，连续拍击水面三次">▶ 预览</button></div>
-  <div class="row"><span>睡眠</span><button class="act-btn" data-act="log" title="海面上漂着休息（logging）：背部露出水面，像一根横躺的原木；随浪起伏，隔一阵浮出换气">▶ 预览</button></div>
+  <div class="row"><span>睡眠</span><button class="act-btn" data-act="log" title="海面上漂着休息（logging）：背部露出水面，像一根横躺的原木；随浪起伏，隔一阵浮出换气；胸鳍或尾鳍偶尔微微动一下（随机选一个，正式睡眠时每分钟一次）">▶ 预览</button></div>
   <div class="row"><span>水花飞溅</span><button class="splash-btn" id="b-splash" title="水花溅到屏幕上；拖动手指或鼠标擦掉水滴，擦干以后才能再转动镜头">▶ 溅水花</button></div>
   <div class="stat" id="i-lens" hidden></div>
   <div class="row"><label for="o-time">时间</label><input type="range" id="o-time" min="0" max="8" step="0.01" value="0"><output id="v-time">0.0s</output></div>
@@ -139,6 +139,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { OceanEnvironment } from './env/ocean.js';
 import { DEFAULT_HOUR, formatHour } from './env/daylight.js';
 import { LensWater } from './env/lens-water.js';
+import { applyTwitch, twitchSize } from './env/sleep-twitch.js';
 
 const MODEL_URL = './models/humpback-whale-rigged.glb';
 // 模型重新生成后（例如加了动作），浏览器可能还在用缓存的旧文件（python3 -m http.server 不发送缓存头）。
@@ -513,6 +514,7 @@ function setPlaying(on) {
 function selectAction(name) {
   if (!actions[name] || (breachAction && breach.name === name)) return;
   const was = breachAction;
+  restoreTwitch();
   breach.name = name;
   breachAction = actions[name];
   flukes.prevY = flukes.spray = null;
@@ -553,6 +555,7 @@ function exitBreach() {
   breach.active = false;
   flukes.spray = null;
   setPlaying(false);
+  restoreTwitch();
   breachAction.stop();
   applyPose();                                     // 所有骨骼回到静止姿势（含 root 的位置）
   model.position.copy(restPlacement);
@@ -586,6 +589,7 @@ $('o-time').addEventListener('input', (e) => {
   enterBreach();
   setPlaying(false);
   breachAction.paused = false; breachAction.enabled = true;
+  restoreTwitch();
   breachAction.time = +e.target.value;
   mixer.update(0);
   $('v-time').textContent = (+e.target.value).toFixed(1) + 's';
@@ -695,7 +699,21 @@ function slapWater() {
     if (k % 4 === 0) ocean.waveImpulse(p.x, p.z, -0.03);
   });
 }
+// 睡眠中的小动作（见 env/sleep-twitch.js）：预览只有 48 秒，固定在漂着睡以后、换气以前做一次，每播放一遍随机选一个部位和幅度。
+// 它叠加在动画之上；动画没有变化的骨头 mixer 不会重写，所以每帧先恢复成动画给出的姿势
+const LOG_TWITCH = 26.5;
+const twitch = { part: 0, size: 1, next: true, saved: null };
+function restoreTwitch() { twitch.saved?.forEach((q, i) => bones[i].quaternion.copy(q)); twitch.saved = null; }
+function updateTwitch() {
+  if (breach.name !== 'log') return;
+  const x = breachAction.time - LOG_TWITCH;
+  if (x <= 0 || x > 6) { if (x <= 0) twitch.next = true; return; }
+  if (twitch.next) { twitch.part = Math.floor(Math.random() * 3); twitch.size = twitchSize(Math.random()); twitch.next = false; }
+  twitch.saved = bones.map((b) => b.quaternion.clone());
+  applyTwitch(bones, twitch.part, x, twitch.size);
+}
 function updateBreach(dt) {
+  restoreTwitch();
   const step = breach.playing ? dt * +$('o-rate').value : 0;
   if (breach.playing) {
     mixer.update(step);
@@ -704,6 +722,7 @@ function updateBreach(dt) {
     $('o-time').value = breachAction.time;
     $('v-time').textContent = breachAction.time.toFixed(1) + 's';
   }
+  updateTwitch();
   model.updateMatrixWorld(true);
   followTail();
   if (breachAction.time < lastTime) ocean.resetTracking();      // 循环回到开头：不要把瞬移当成出入水

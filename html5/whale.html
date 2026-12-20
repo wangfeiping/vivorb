@@ -118,6 +118,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OceanEnvironment } from './env/ocean.js';
 import { DEFAULT_HOUR } from './env/daylight.js';
+import { applyTwitch, twitchLength, twitchSize } from './env/sleep-twitch.js';
 import { SardineSchool } from './school/sardine-school.js';
 import { LivePhotoRecorder, makePvtZip } from './env/livephoto.js';
 
@@ -601,7 +602,7 @@ const turnFree = (c, span) => { for (let t = 0; t <= span; t += 1) { const cc = 
 // ------------------------------------------------------------ 睡眠（logging）
 // 鲸鱼在海面漂着休息，背部露出水面，像一根横躺的原木（log）：身体基本水平（略低头），背部、背鳍露出水面，头部露出一点；
 // 尾巴停在游动时摆尾的最低处、自然下垂，胸鳍比游动时低 30°；身体基本不动，随海浪轻轻起伏，
-// 每隔两分多钟头部抬起一点、浮出换气（喷一口气）。与 tools/whale_actions.py 的 log 动作相同（LOG_* 的数值两边一致）。
+// 每隔两分多钟头部抬起一点、浮出换气（喷一口气）；每分钟随机一侧胸鳍抖一下，或尾鳍左右微微扇动（见 env/sleep-twitch.js）。与 tools/whale_actions.py 的 log 动作相同（LOG_* 的数值两边一致）。
 // 什么时候睡：每小时 29:00、29:30（UTC）各随机选一次，睡眠和侧身急转、翻身一样是候选之一（各 1/3）；
 // 29:30 那一次鲸鱼已经开始为 30:00 的跃身下潜，急转、翻身放不下，没选中睡眠就照常跃身。
 // 一旦选中，从那一刻起连续睡 30 分钟（到 59:00 或 59:30），其间不跃身（30、40、50 分那三次）、也不做别的动作；
@@ -672,6 +673,16 @@ function breathAt(t, sl) {
   }
   return _br;
 }
+// 睡眠中时刻 t 的小动作：每分钟一次，在这一分钟里随机的时刻，左胸鳍、右胸鳍、尾鳍随机选一个，幅度也随机（开始减速、醒来起游时不做）
+const _tw = { part: -1, x: 0, size: 1 };
+function twitchAt(t, sl) {
+  const tau = t - sl.ts, m = Math.floor(tau / 60), part = Math.min(2, Math.floor(hash01(sl.h, 500 + m) * 3)), len = twitchLength(part);
+  const lo = Math.max(m * 60 + 2, LOG.TD), hi = Math.min(m * 60 + 58, LOG.T - LOG.TA) - len;
+  _tw.x = tau - (lo + (hi - lo) * hash01(sl.h, 600 + m));
+  _tw.size = twitchSize(hash01(sl.h, 700 + m));
+  _tw.part = _tw.x > 0 && _tw.x < len ? part : -1;
+  return _tw;
+}
 // 睡眠中周期时间 c（时刻 t）的全部状态（字段与 bodyState 相同）
 const _rs = {};
 function sleepState(c, t, sl, out) {
@@ -704,6 +715,8 @@ function sleepState(c, t, sl, out) {
   out.flap = 0; out.fin = TL.fin(c) * k1 - 0.1 * k; out.fold = TL.fold(c) * k1; out.w = 0;
   out.finEnv = 0; out.finStroke = 0;
   out.sleep = k; out.sleeping = true; out.breathId = br.id; out.breathX = br.x;
+  const tw = twitchAt(t, sl);
+  out.twitch = tw.part; out.twitchX = tw.x; out.twitchSize = tw.size;
   return out;
 }
 
@@ -1030,6 +1043,7 @@ function poseWhale(st) {
     }
     for (const b of finParts[s]) { rot(b, AX_Z, sg * st.fold / 6); if (curl) rot(b, curlAx, curl / 6); }
   }
+  if (st.sleep > 0 && st.twitch >= 0) applyTwitch(bones, st.twitch, st.twitchX, st.sleep * st.twitchSize);
   // 张嘴：两块下颌骨绕横轴向下转；喉囊用形变目标
   const jawA = JAW_MAX * smooth(mouth.jaw, 0, 1);
   if (jawA > 0) { rot(byName.mandible_L, AX_X, jawA); rot(byName.mandible_R, AX_X, jawA); }
@@ -2081,7 +2095,7 @@ renderer.setAnimationLoop(() => {
 
 // 供调试：在控制台用 whale.bodyState(c, {}) 查看周期时间 c 的状态
 window.whale = { get bones() { return bones; }, get byName() { return byName; }, bodyState, TL, ROUTE, nowCycle, ocean, camera, controls, THREE,
-  breachVariant, breachHeights, TURN, ROLL, ACT, ACT_SLOTS, actionsOf, turnAt, rollAt, diveAt, LOG, sleepOf, sleepAt, absT,
+  breachVariant, breachHeights, TURN, ROLL, ACT, ACT_SLOTS, actionsOf, turnAt, rollAt, diveAt, LOG, sleepOf, sleepAt, twitchAt, absT,
   get breachTime() { return breachTime; },
   setBreachTime(min) { if (Number.isInteger(min) && min >= 0 && min < 1440) breachTime = min; },
   stage, hunt, dyn, mouth, startHunt, loadSchool, snapshot, restore, follow, track, setTrack, setBodyScale(k) { bodyScale = k; }, setLamp(on) { if (lamp.on !== on) $('lamp').click(); },
