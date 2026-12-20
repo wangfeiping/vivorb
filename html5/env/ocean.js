@@ -1,5 +1,5 @@
 // 海洋环境：海面（反射 + 波纹）、天空与云、远处雪山、水下（雾、海面底面、光束、悬浮颗粒）、
-// 浪花（水滴、水雾、泡沫）、鲸鱼身上的水下吸收与焦散。
+// 浪花（水滴、气泡、浪尖的白沫）、鲸鱼身上的水下吸收与焦散。
 //
 // 约定：海面在世界坐标 y = 0，1 单位约 1 米。
 // 用法：
@@ -105,6 +105,55 @@ const WAVE_GLSL = /* glsl */`
                 breachWave(p + vec2(0.0, e)) - breachWave(p - vec2(0.0, e))) / (2.0 * e);
   }
 `;
+
+// 海面顶点：浪高、斜率和白沫的多少（0–1）。浪高取中心和前后左右共 5 点，斜率和弯曲程度都由它们得出
+const SURFACE_GLSL = WAVE_GLSL + /* glsl */`
+  varying vec2 vWaveGrad; varying float vFoam;
+  float surfaceWave(vec2 p) {
+    const float e = 0.2;
+    float h = breachWave(p), x1 = breachWave(p + vec2(e, 0.0)), x0 = breachWave(p - vec2(e, 0.0)),
+          z1 = breachWave(p + vec2(0.0, e)), z0 = breachWave(p - vec2(0.0, e));
+    vWaveGrad = vec2(x1 - x0, z1 - z0) / (2.0 * e);
+    // 浪尖：高出海面、向上拱起的地方；很陡的浪面也有一些
+    float bend = -(x1 + x0 + z1 + z0 - 4.0 * h) / (e * e);
+    float crest = smoothstep(0.08, 0.9, bend) * smoothstep(0.0, 0.15, h), steep = smoothstep(0.35, 0.9, length(vWaveGrad));
+    // 身体出入水处打碎的水：留下一片稀疏的白沫，慢慢散开、消失
+    float left = 0.0;
+    for (int i = 0; i < ${WAVE_SOURCES}; i++) {
+      vec4 s = uWaveSrc[i];
+      float tau = uWaveTime - s.z;
+      if (s.w == 0.0 || tau < 0.0 || tau > 12.0) continue;
+      float R = 1.8 + 1.3 * sqrt(tau);
+      left = max(left, smoothstep(0.03, 0.3, abs(s.w)) * min(1.0, tau * 5.0) * exp(-tau / 3.5) * (1.0 - smoothstep(0.3 * R, R, length(p - s.xy))));
+    }
+    vFoam = min(1.0, 0.7 * crest + 0.3 * steep + 0.6 * left);
+    return h;
+  }
+`;
+
+// 白沫的花纹：可平铺的贴图，亮处是气泡之间的细网（离最近两个气泡中心的距离之差小），大小两层气泡叠加
+function makeFoamTexture() {
+  const S = 256, data = new Uint8Array(S * S), sum = new Float32Array(S * S);
+  for (const [cells, amp] of [[14, 0.6], [34, 0.4]]) {
+    const ox = Float32Array.from({ length: cells * cells }, Math.random), oy = Float32Array.from(ox, Math.random);
+    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+      const gx = x / S * cells, gy = y / S * cells, cx = Math.floor(gx), cy = Math.floor(gy);
+      let d1 = 9, d2 = 9;
+      for (let j = cy - 1; j <= cy + 1; j++) for (let i = cx - 1; i <= cx + 1; i++) {
+        const k = ((j + cells) % cells) * cells + (i + cells) % cells, d = Math.hypot(i + ox[k] - gx, j + oy[k] - gy);
+        if (d < d1) { d2 = d1; d1 = d; } else if (d < d2) d2 = d;
+      }
+      sum[y * S + x] += amp * Math.max(0, 1 - (d2 - d1) * 1.6);
+    }
+  }
+  for (let i = 0; i < data.length; i++) data[i] = sum[i] * 255;
+  const t = new THREE.DataTexture(data, S, S, THREE.RedFormat);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter;
+  t.generateMipmaps = true; t.anisotropy = 4;
+  t.needsUpdate = true;
+  return t;
+}
 
 // 海面网格：以原点（鲸鱼跃身处）为中心的环形网格，36 米内每 0.3 米一圈，之外逐圈放大到 15 公里。
 // 建在 XY 平面上（与 PlaneGeometry 相同），使用时绕 X 轴转 -90°。
@@ -332,21 +381,21 @@ export class OceanEnvironment {
     water.material.uniforms.size.value = 1.6;
     // 倒影贴图用半精度浮点：夜里亮度很低，8 位贴图会量化出成块的偏色
     water.material.uniforms.mirrorSampler.value.type = THREE.HalfFloatType;
-    // 跃身激起的浪：顶点上下起伏，法线叠加波面斜率，陡的浪尖稍微泛白
+    // 跃身激起的浪：顶点上下起伏，法线叠加波面斜率，浪尖和出入水处有细碎的白沫
     Object.assign(water.material.uniforms, this.waveUniforms);
     // 昼夜：uAmbient 是天空亮度（原来固定的 0.1 底色随之变暗），
     // uGlint：太阳低或月夜时，日/月在海面上的那条闪光带（白天为 0，与原来一样）
-    Object.assign(water.material.uniforms, { uAmbient: { value: new THREE.Color(1, 1, 1) }, uGlint: { value: 0 } });
+    Object.assign(water.material.uniforms, { uAmbient: { value: new THREE.Color(1, 1, 1) }, uGlint: { value: 0 },
+      uLight: this.uniforms.uLight, tFoam: { value: makeFoamTexture() } });
     water.material.vertexShader = water.material.vertexShader
-      .replace('void main() {', WAVE_GLSL + '\nvarying vec2 vWaveGrad;\nvoid main() {')
+      .replace('void main() {', SURFACE_GLSL + '\nvoid main() {')
       .replace(/mirrorCoord = modelMatrix \* vec4\( position, 1\.0 \);\s*worldPosition = mirrorCoord\.xyzw;\s*mirrorCoord = textureMatrix \* mirrorCoord;\s*vec4 mvPosition =\s*modelViewMatrix \* vec4\( position, 1\.0 \);/,
         `worldPosition = modelMatrix * vec4( position, 1.0 );
-         worldPosition.y += breachWave( worldPosition.xz );
-         vWaveGrad = breachWaveGrad( worldPosition.xz );
+         worldPosition.y += surfaceWave( worldPosition.xz );
          mirrorCoord = textureMatrix * worldPosition;
          vec4 mvPosition = viewMatrix * worldPosition;`);
     water.material.fragmentShader = water.material.fragmentShader
-      .replace('void main() {', 'varying vec2 vWaveGrad;\nuniform vec3 uAmbient; uniform float uGlint;\nvoid main() {')
+      .replace('void main() {', 'varying vec2 vWaveGrad; varying float vFoam;\nuniform vec3 uAmbient, uLight; uniform float uGlint; uniform sampler2D tFoam;\nvoid main() {')
       // 倒影亮度仍然限制在 1 以内（与原来的 8 位贴图一致，白天画面不变）
       .replace('vec3 reflectionSample = vec3( texture2D( mirrorSampler, mirrorCoord.xy / mirrorCoord.w + distortion ) );',
         'vec3 reflectionSample = min( texture2D( mirrorSampler, mirrorCoord.xy / mirrorCoord.w + distortion ).rgb, vec3( 1.0 ) );')
@@ -358,9 +407,18 @@ export class OceanEnvironment {
       .replace('vec2 distortion = surfaceNormal.xz * ( 0.001 + 1.0 / distance ) * distortionScale;',
         'vec2 distortion = surfaceNormal.xz * ( 0.001 + 1.0 / distance ) * distortionScale - vWaveGrad * 0.2;')
       .replace('vec3 outgoingLight = albedo;',
-        'vec3 outgoingLight = mix( albedo, vec3( 0.75, 0.8, 0.85 ), 0.55 * smoothstep( 0.35, 0.8, length( vWaveGrad ) ) );');
-    if (!water.material.vertexShader.includes('breachWave( worldPosition.xz )')) console.warn('ocean: Water.js 顶点着色器未能打补丁');
-    if (!water.material.fragmentShader.includes('uAmbient * 0.1') || !water.material.fragmentShader.includes('min( texture2D( mirrorSampler')) console.warn('ocean: Water.js 片元着色器未能打补丁（昼夜）');
+        `vec3 outgoingLight = albedo;
+         if ( vFoam > 0.01 ) {
+           // 两层细网（约 2.4 米、0.9 米一块）缓慢错动，再用一层大花纹打散，免得连成整片均匀的网
+           vec2 fp = worldPosition.xz - vWaveGrad * 0.4;
+           float web = texture2D( tFoam, fp * 0.41 + vec2( time * 0.008, 0.0 ) ).r * 0.5 + texture2D( tFoam, fp.yx * 1.13 - vec2( 0.0, time * 0.015 ) ).r * 0.5;
+           float amount = vFoam * ( 0.45 + 1.1 * texture2D( tFoam, fp * 0.09 + 0.3 ).r );
+           float edge = mix( 0.8, 0.2, min( amount, 1.0 ) );
+           float foam = smoothstep( edge, edge + 0.42, web ) * smoothstep( 0.01, 0.15, vFoam );
+           outgoingLight = mix( outgoingLight, vec3( ${FOAM_COLOR.toArray().map((v) => v.toFixed(2)).join(', ')} ) * ( 0.6 + 0.4 * web ) * uLight, 0.85 * foam );
+         }`);
+    if (!water.material.vertexShader.includes('surfaceWave( worldPosition.xz )')) console.warn('ocean: Water.js 顶点着色器未能打补丁');
+    if (!water.material.fragmentShader.includes('uAmbient * 0.1') || !water.material.fragmentShader.includes('min( texture2D( mirrorSampler') || !water.material.fragmentShader.includes('tFoam, fp')) console.warn('ocean: Water.js 片元着色器未能打补丁（昼夜、白沫）');
     water.renderOrder = 1;
     this.water = water;
     this.root.add(water);
@@ -696,7 +754,6 @@ export class OceanEnvironment {
     this.shaftMaterial.uniforms.uShaft.value.setRGB(0.55, 0.85, 1.0).multiplyScalar(0.32).multiply(direct);
     this.snow.material.color.copy(SNOW_COLOR).multiply(c);
     this.uniforms.uCaustic.value = st.keyI;
-    for (const m of this.splash.foams) m.material.color.copy(FOAM_COLOR).multiply(this.lightRel);
     if (this.enabled) {
       if (this.hemi) this.hemi.intensity = this.saved.hemiI * (st.skyK + st.fill);
       this.sun.position.copy(st.keyDir).multiplyScalar(60);
@@ -988,54 +1045,100 @@ export class OceanEnvironment {
 }
 
 // ==================================================================== 浪花
-// 三种粒子：水滴（小、亮、受重力）、水雾（大、柔、缓慢扩散）、
-// 以及浮在海面上逐渐散开的白色泡沫。
-class Splash {
-  constructor(env) {
-    this.env = env;
-    this.object = new THREE.Group();
-    const N = this.N = 14000;
-    this.pos = new Float32Array(N * 3);
-    this.vel = new Float32Array(N * 3);
-    this.size = new Float32Array(N);
-    this.alpha = new Float32Array(N);
-    this.soft = new Float32Array(N);
-    this.life = new Float32Array(N);
-    this.maxLife = new Float32Array(N);
-    this.grow = new Float32Array(N);
-    this.a0 = new Float32Array(N);
-    this.drag = new Float32Array(N);
-    this.grav = new Float32Array(N);       // 重力加速度：水滴 -9.8，水雾 -0.3，气泡 +（上浮）
-    this.next = 0;
-    this.pos.fill(-1e6);
+// 粒子：水滴和气泡（小、亮）、雾团（大、柔、带噪声，用于鲸鱼喷气等；跃身出入水不产生雾团），
+// 海面上的白沫在海面着色器里画（见 SURFACE_GLSL 的 vFoam）。
+
+// 雾团的形状：可平铺的噪声贴图（三层），每个雾团取不同的位置和角度
+function makeNoiseTexture() {
+  const S = 128, data = new Uint8Array(S * S), sum = new Float32Array(S * S);
+  for (const [cells, amp] of [[8, 0.55], [16, 0.3], [32, 0.15]]) {
+    const grid = Float32Array.from({ length: cells * cells }, Math.random), step = S / cells;
+    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+      const gx = x / step, gy = y / step, x0 = Math.floor(gx), y0 = Math.floor(gy);
+      const ease = (f) => f * f * (3 - 2 * f), u = ease(gx - x0), v = ease(gy - y0);
+      const at = (i, j) => grid[((y0 + j) % cells) * cells + (x0 + i) % cells];
+      sum[y * S + x] += amp * ((at(0, 0) * (1 - u) + at(1, 0) * u) * (1 - v) + (at(0, 1) * (1 - u) + at(1, 1) * u) * v);
+    }
+  }
+  for (let i = 0; i < data.length; i++) data[i] = sum[i] * 255;
+  const t = new THREE.DataTexture(data, S, S, THREE.RedFormat);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.minFilter = t.magFilter = THREE.LinearFilter;
+  t.needsUpdate = true;
+  return t;
+}
+
+// 一组粒子（环形缓冲区，满了就覆盖最早的）。CPU 只在发射时写入初始状态、只上传新增的一段；
+// 之后的位置、大小、透明度都由顶点着色器按“出生到现在的时间”直接算出，没有逐帧的计算和上传。
+const STRIDE = 15;
+class ParticlePool {
+  constructor(N, uniforms) {
+    this.N = N;
+    this.next = 0; this.added = 0;
+    this.time = 0; this.end = 0;            // 现在的时刻、最后一个粒子消失的时刻（秒）
+    this.data = new Float32Array(N * STRIDE);   // 全 0：寿命为 0，不显示
+    this.buffer = new THREE.InterleavedBuffer(this.data, STRIDE).setUsage(THREE.DynamicDrawUsage);
     const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(this.pos, 3));
-    g.setAttribute('aSize', new THREE.BufferAttribute(this.size, 1));
-    g.setAttribute('aAlpha', new THREE.BufferAttribute(this.alpha, 1));
-    g.setAttribute('aSoft', new THREE.BufferAttribute(this.soft, 1));
-    this.uScale = { value: 800 };
+    const attr = (name, size, offset) => g.setAttribute(name, new THREE.InterleavedBufferAttribute(this.buffer, size, offset));
+    attr('position', 3, 0); attr('aBirth', 1, 3);
+    attr('aVel', 3, 4); attr('aLife', 1, 7);
+    attr('aLook', 4, 8);                    // 大小、每秒变大多少、透明度、柔和程度
+    attr('aDyn', 3, 12);                    // 阻力、重力加速度（水滴 -9.8，气泡 + 上浮）、随机数
+    this.uNow = { value: 0 };
     this.points = new THREE.Points(g, new THREE.ShaderMaterial({
-      uniforms: { uScale: this.uScale, uLight: env.uniforms.uLight },
+      uniforms: { ...uniforms, uNow: this.uNow },
       vertexShader: /* glsl */`
-        attribute float aSize; attribute float aAlpha; attribute float aSoft;
-        uniform float uScale;
-        varying float vAlpha; varying float vSoft;
+        attribute float aBirth, aLife; attribute vec3 aVel, aDyn; attribute vec4 aLook;
+        uniform float uScale, uNow;
+        varying float vAlpha, vSoft, vSeed;
         void main() {
-          vec4 mv = modelViewMatrix * vec4(position, 1.0);
-          gl_Position = projectionMatrix * mv;
-          gl_PointSize = aSize * uScale / max(-mv.z, 0.1);
-          vAlpha = aAlpha; vSoft = aSoft;
+          float age = uNow - aBirth, k = aDyn.x, g = aDyn.y, soft = aLook.w;
+          vAlpha = 0.0; vSoft = soft; vSeed = aDyn.z;
+          gl_Position = vec4(2.0, 2.0, 2.0, 1.0); gl_PointSize = 0.0;      // 默认在画面外
+          if (age < 0.0 || age >= aLife) return;
+          // 匀加速 + 与速度成正比的阻力，有解析解
+          vec3 p = position;
+          if (k > 0.0) {
+            float e = (1.0 - exp(-k * age)) / k;
+            p += aVel * e;
+            p.y += g / k * (age - e);
+          } else p += aVel * age + vec3(0.0, 0.5 * g * age * age, 0.0);
+          // 落回海面的水滴和水雾、浮到海面的气泡消失
+          bool bubble = g > 0.0;
+          if (bubble ? p.y > -0.05 : p.y < (soft > 0.0 ? 0.0 : -0.05)) return;
           // 粒子画成整块方片、深度只有一个，挡不住时会从海面边缘露出来：
           // 镜头在水下时只画水下的气泡（水滴落到 -0.05 米消失，所以界线取 -0.06），镜头在水上时不画气泡
-          float wy = (modelMatrix * vec4(position, 1.0)).y;
-          if ((cameraPosition.y < 0.0 && wy > -0.06) || (cameraPosition.y >= 0.0 && wy < -0.05)) gl_PointSize = 0.0;
+          if ((cameraPosition.y < 0.0 && p.y > -0.06) || (cameraPosition.y >= 0.0 && p.y < -0.05)) return;
+          float t = age / aLife, a = aLook.z;
+          if (soft > 0.0) {
+            // 气流：相邻的水雾一起被带偏，散成一缕一缕
+            p += 0.4 * min(age, 1.5) * vec3(sin(p.y * 1.9 + p.z * 0.8 + age * 1.1), 0.35 * sin(p.x * 1.6 + p.z * 1.3), sin(p.x * 0.9 - p.y * 1.7 + age * 0.9));
+            a *= sin(3.14159 * min(1.0, t * 1.15));
+          } else if (bubble) a *= min(1.0, aLife - age);
+          vec4 mv = modelViewMatrix * vec4(p, 1.0);
+          float z = max(-mv.z, 0.1), px = (aLook.x + aLook.y * age) * uScale / z;
+          if (soft > 0.0) {
+            a *= min(1.0, px * px / 2.25); px = max(px, 1.5);   // 远处不足 1.5 像素：改为变淡，不闪烁
+            a *= smoothstep(0.5, 3.0, z);                        // 贴着镜头的水雾会铺满整个屏幕，又糊又费 GPU
+          }
+          if (a < 0.002) return;
+          vAlpha = a;
+          gl_Position = projectionMatrix * mv;
+          gl_PointSize = px;
         }`,
       fragmentShader: /* glsl */`
-        uniform vec3 uLight; varying float vAlpha; varying float vSoft;
+        uniform vec3 uLight; uniform sampler2D tNoise;
+        varying float vAlpha, vSoft, vSeed;
         void main() {
-          float r = length(gl_PointCoord - 0.5) * 2.0;
+          vec2 q = gl_PointCoord - 0.5;
+          float r = length(q) * 2.0;
           if (r > 1.0) discard;
           float a = mix(1.0 - smoothstep(0.55, 1.0, r), pow(1.0 - r, 1.6), vSoft) * vAlpha;
+          if (vSoft > 0.0) {
+            float c = cos(vSeed * 6.28), s = sin(vSeed * 6.28);
+            float n = texture2D(tNoise, mat2(c, s, -s, c) * q * 0.55 + vec2(vSeed * 7.3, vSeed * 3.1)).r;
+            a *= 1.8 * smoothstep(0.3, 0.75, n);
+          }
           vec3 col = mix(vec3(0.95, 1.0, 1.05), vec3(0.85, 0.9, 0.95), vSoft) * uLight;
           gl_FragColor = vec4(col, a);
           #include <tonemapping_fragment>
@@ -1045,57 +1148,50 @@ class Splash {
     }));
     this.points.frustumCulled = false;
     this.points.renderOrder = 5;
-    this.object.add(this.points);
+    // 没有粒子时不画；但启动后先空画一次，让着色器提前编译好，免得第一次溅水时卡一下
+    this.ready = false;
+    this.points.onAfterRender = () => { this.ready = true; };
+  }
 
-    // 泡沫贴图：程序生成的不规则白色斑块
-    const cv = document.createElement('canvas');
-    cv.width = cv.height = 256;
-    const ctx = cv.getContext('2d');
-    for (let i = 0; i < 900; i++) {
-      const a = Math.random() * Math.PI * 2, rr = Math.pow(Math.random(), 0.6) * 110;
-      const x = 128 + Math.cos(a) * rr, y = 128 + Math.sin(a) * rr, s = 2 + Math.random() * 9;
-      const gr = ctx.createRadialGradient(x, y, 0, x, y, s);
-      gr.addColorStop(0, `rgba(255,255,255,${0.25 + Math.random() * 0.35})`);
-      gr.addColorStop(1, 'rgba(255,255,255,0)');
-      ctx.fillStyle = gr;
-      ctx.beginPath(); ctx.arc(x, y, s, 0, Math.PI * 2); ctx.fill();
+  spawn(x, y, z, vx, vy, vz, size, alpha, soft, life, grow = 0, drag = 0, grav = -9.8) {
+    const d = this.data, o = this.next * STRIDE, birth = this.time;
+    this.next = (this.next + 1) % this.N; this.added++;
+    d[o] = x; d[o + 1] = y; d[o + 2] = z; d[o + 3] = birth;
+    d[o + 4] = vx; d[o + 5] = vy; d[o + 6] = vz; d[o + 7] = life;
+    d[o + 8] = size; d[o + 9] = grow; d[o + 10] = alpha; d[o + 11] = soft;
+    d[o + 12] = drag; d[o + 13] = grav; d[o + 14] = Math.random();
+    this.end = Math.max(this.end, birth + life);
+  }
+
+  clear() { this.data.fill(0); this.added = this.N; this.end = this.time; }
+
+  update(dt) {
+    this.time += dt;
+    // 壁纸会连续运行很多天：定期把时刻往回拨，免得 32 位浮点数的时间精度不够
+    if (this.time > 600) {
+      for (let o = 3; o < this.data.length; o += STRIDE) this.data[o] -= this.time;
+      this.end -= this.time; this.time = 0; this.added = this.N;
     }
-    const mask = ctx.createRadialGradient(128, 128, 40, 128, 128, 128);
-    mask.addColorStop(0, 'rgba(0,0,0,1)'); mask.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.globalCompositeOperation = 'destination-in';
-    ctx.fillStyle = mask; ctx.fillRect(0, 0, 256, 256);
-    this.foamTex = new THREE.CanvasTexture(cv);
-    this.foamTex.colorSpace = THREE.SRGBColorSpace;
-    this.foams = [];
-    const fg = new THREE.PlaneGeometry(1, 1, 16, 16);     // 细分：泡沫要贴着起伏的浪
-    fg.rotateX(-Math.PI / 2);
-    const wu = env.waveUniforms;
-    const followWaves = (shader) => {
-      Object.assign(shader.uniforms, wu);
-      shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', '#include <common>\n' + WAVE_GLSL)
-        .replace('#include <project_vertex>', `
-          vec4 foamWorld = modelMatrix * vec4(transformed, 1.0);
-          foamWorld.y = breachWave(foamWorld.xz) + 0.03;
-          vec4 mvPosition = viewMatrix * foamWorld;
-          gl_Position = projectionMatrix * mvPosition;`);
-    };
-    for (let i = 0; i < 70; i++) {
-      const mat = new THREE.MeshBasicMaterial({
-        map: this.foamTex, transparent: true, depthWrite: false, opacity: 0, color: new THREE.Color(1.15, 1.2, 1.25),
-      });
-      mat.onBeforeCompile = followWaves;
-      mat.customProgramCacheKey = () => 'ocean-foam';
-      const m = new THREE.Mesh(fg, mat);
-      m.frustumCulled = false;
-      m.visible = false;
-      m.position.y = 0.03;
-      m.renderOrder = 2;
-      m.userData = { life: 0, max: 1, r0: 1, r1: 2 };
-      this.foams.push(m);
-      this.object.add(m);
-    }
-    this.nextFoam = 0;
+    this.uNow.value = this.time;
+    this.points.visible = !this.ready || this.time < this.end;
+    if (!this.added) return;
+    const b = this.buffer, n = Math.min(this.added, this.N), from = (this.next - n + this.N) % this.N, first = Math.min(n, this.N - from);
+    b.addUpdateRange(from * STRIDE, first * STRIDE);
+    if (n > first) b.addUpdateRange(0, (n - first) * STRIDE);
+    b.needsUpdate = true;
+    this.added = 0;
+  }
+}
+
+class Splash {
+  constructor(env) {
+    this.env = env;
+    this.object = new THREE.Group();
+    this.uScale = { value: 800 };
+    const uniforms = { uScale: this.uScale, uLight: env.uniforms.uLight, tNoise: { value: makeNoiseTexture() } };
+    this.particles = new ParticlePool(14000, uniforms);
+    this.object.add(this.particles.points);
+
     this.fins = new Set();
     this.entries = new Map();       // 正在入水的点：i → 入水位置、速度、已放出的水花数
     this.upperIn = false;
@@ -1103,21 +1199,8 @@ class Splash {
     this.exitAge = new Map();
   }
 
-  spawn(x, y, z, vx, vy, vz, size, alpha, soft, life, grow = 0, drag = 0, grav = -9.8) {
-    const i = this.next; this.next = (this.next + 1) % this.N;
-    this.pos[i * 3] = x; this.pos[i * 3 + 1] = y; this.pos[i * 3 + 2] = z;
-    this.vel[i * 3] = vx; this.vel[i * 3 + 1] = vy; this.vel[i * 3 + 2] = vz;
-    this.size[i] = size; this.alpha[i] = alpha; this.a0[i] = alpha; this.soft[i] = soft;
-    this.life[i] = life; this.maxLife[i] = life; this.grow[i] = grow; this.drag[i] = drag; this.grav[i] = grav;
-  }
-
-  foam(x, z, r) {
-    const m = this.foams[this.nextFoam]; this.nextFoam = (this.nextFoam + 1) % this.foams.length;
-    m.position.x = x; m.position.z = z;
-    m.rotation.y = Math.random() * 6.28;
-    m.userData = { life: 0, max: 9 + Math.random() * 5, r0: r, r1: r * (2.2 + Math.random()) };
-    m.visible = true;
-  }
+  // soft：0 = 水滴或气泡，1 = 雾团
+  spawn(...args) { this.particles.spawn(...args); }
 
   // 水滴：出水时贴着身体往上冲成水幕；入水时向外溅开成水冠
   drops(x, z, s, entering, n) {
@@ -1131,16 +1214,6 @@ class Splash {
     }
   }
 
-  // 水雾：大而淡，慢慢散开（持续 0.75–1.5 秒）
-  mist(x, z, s, n) {
-    for (let k = 0; k < n; k++) {
-      const a = Math.random() * Math.PI * 2, rr = Math.random() * 1.8;
-      this.spawn(x + Math.cos(a) * rr, 0.3 + Math.random() * 1.5, z + Math.sin(a) * rr,
-        Math.cos(a) * (0.4 + Math.random()), 0.5 + s * Math.random() * 0.3, Math.sin(a) * (0.4 + Math.random()),
-        1.2 + Math.random() * 1.8, 0.13, 1, 0.75 + Math.random() * 0.75, 1.0 + Math.random() * 1.6, 0.9, -0.3);
-    }
-  }
-
   // 身体第 i 个点穿过海面：vy > 0 出水，vy < 0 入水
   crossing(p, vy, i) {
     const s = Math.abs(vy), entering = vy < 0;
@@ -1150,15 +1223,13 @@ class Splash {
       // 背部平拍落水时各点的竖直速度不大，但整片背部砸进水里水花很多：按至少 5 米/秒算水花的量
       const fin = this.fins.has(i), amt = Math.max(s, fin ? 6 : 5);
       this.entries.set(i, {
-        x: p.x, z: p.z, s: fin ? Math.max(s, 6) : s, fin, drop: 0, mist: 0, bub: 0, bubFrom: fin ? 0 : -1,
-        nDrop: Math.min(70, Math.floor(amt * 5)), nMist: Math.min(10, Math.floor(amt)),
+        x: p.x, z: p.z, s: fin ? Math.max(s, 6) : s, fin, drop: 0, bub: 0, bubFrom: fin ? 0 : -1,
+        nDrop: Math.min(70, Math.floor(amt * 5)),
         nBub: fin ? Math.min(40, Math.floor(amt * 4)) : Math.min(60, Math.floor(amt * 8)),
       });
     } else {
       this.drops(p.x, p.z, s, false, Math.min(70, Math.floor(s * 5)));
-      this.mist(p.x, p.z, s, Math.min(10, Math.floor(s * 1.0)));
     }
-    if (s > 1.2) this.foam(p.x, p.z, 1.2 + s * 0.35);
     // 激起的浪：出水把水顶起，入水砸出凹坑
     this.env.waveImpulse(p.x, p.z, (entering ? -1 : 1) * Math.min(0.12, s * 0.014));
   }
@@ -1169,11 +1240,10 @@ class Splash {
     for (const [i, e] of this.entries) {
       const p = points[i], depth = -p.y;
       if (depth < -0.05) { this.entries.delete(i); continue; }      // 又出水了
-      // 水冠和水雾：没入 0 → 0.6 米的过程中放完（集中成一圈水冠）；胸鳍 1 米内放完
+      // 水冠：没入 0 → 0.6 米的过程中放完（集中成一圈水冠）；胸鳍 1 米内放完
       const f = THREE.MathUtils.clamp(depth / (e.fin ? 1.0 : 0.6), 0, 1);
-      const nd = Math.floor(e.nDrop * f), nm = Math.floor(e.nMist * f);
+      const nd = Math.floor(e.nDrop * f);
       if (nd > e.drop) { this.drops(e.x, e.z, e.s, true, nd - e.drop); e.drop = nd; }
-      if (nm > e.mist) { this.mist(e.x, e.z, e.s, nm - e.mist); e.mist = nm; }
       // 气泡：上半身落水之后才开始，随下沉逐渐放出，
       // 身体的气泡在入水处周围上浮（身体拖下去的空气、背上翻起的白水）
       // 胸鳍的点入水就开始（鳍拍进水里卷进去的空气）
@@ -1251,42 +1321,14 @@ class Splash {
   resetTracking() { this.prev.clear(); this.exitAge.clear(); this.entries.clear(); this.upperIn = false; }
 
   clear() {
-    this.life.fill(0); this.pos.fill(-1e6);
-    for (const m of this.foams) { m.visible = false; m.userData.life = m.userData.max; }
+    this.particles.clear();
     this.resetTracking();
     this.env.clearWaves();
-    this.points.geometry.attributes.position.needsUpdate = true;
   }
 
   update(dt) {
     const cam = this.env.camera, r = this.env.renderer;
     this.uScale.value = r.domElement.height / (2 * Math.tan(THREE.MathUtils.degToRad(cam.fov) / 2));
-    const P = this.pos, Vv = this.vel;
-    for (let i = 0; i < this.N; i++) {
-      if (this.life[i] <= 0) continue;
-      this.life[i] -= dt;
-      const soft = this.soft[i] > 0.5;
-      const dr = Math.exp(-this.drag[i] * dt);
-      Vv[i * 3] *= dr; Vv[i * 3 + 2] *= dr;
-      Vv[i * 3 + 1] = (this.drag[i] > 0 ? Vv[i * 3 + 1] * dr : Vv[i * 3 + 1]) + this.grav[i] * dt;
-      P[i * 3] += Vv[i * 3] * dt; P[i * 3 + 1] += Vv[i * 3 + 1] * dt; P[i * 3 + 2] += Vv[i * 3 + 2] * dt;
-      const t = 1 - this.life[i] / this.maxLife[i];
-      if (soft) { this.size[i] += this.grow[i] * dt; this.alpha[i] = this.a0[i] * Math.sin(Math.PI * Math.min(1, t * 1.15)) ; }
-      const bubble = this.grav[i] > 0, y = P[i * 3 + 1];
-      if (bubble) this.alpha[i] = this.a0[i] * Math.min(1, this.life[i]);
-      if (this.life[i] <= 0 || (bubble ? y > -0.05 : y < (soft ? 0.0 : -0.05))) { this.life[i] = 0; P[i * 3 + 1] = -1e6; this.alpha[i] = 0; }
-    }
-    const g = this.points.geometry.attributes;
-    g.position.needsUpdate = g.aSize.needsUpdate = g.aAlpha.needsUpdate = g.aSoft.needsUpdate = true;
-    for (const m of this.foams) {
-      const u = m.userData;
-      if (!m.visible) continue;
-      u.life += dt;
-      const t = u.life / u.max;
-      if (t >= 1) { m.visible = false; continue; }
-      const s = THREE.MathUtils.lerp(u.r0, u.r1, 1 - Math.pow(1 - t, 2)) * 2;
-      m.scale.set(s, 1, s);
-      m.material.opacity = 0.6 * Math.min(1, t * 12) * Math.pow(1 - t, 1.3);
-    }
+    this.particles.update(dt);
   }
 }
