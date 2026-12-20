@@ -1045,32 +1045,12 @@ export class OceanEnvironment {
 }
 
 // ==================================================================== 浪花
-// 粒子：水滴和气泡（小、亮）、雾团（大、柔、带噪声，用于鲸鱼喷气等；跃身出入水不产生雾团），
+// 粒子：水滴（出入水的水花、鲸鱼喷气）和水下的气泡。
 // 海面上的白沫在海面着色器里画（见 SURFACE_GLSL 的 vFoam）。
-
-// 雾团的形状：可平铺的噪声贴图（三层），每个雾团取不同的位置和角度
-function makeNoiseTexture() {
-  const S = 128, data = new Uint8Array(S * S), sum = new Float32Array(S * S);
-  for (const [cells, amp] of [[8, 0.55], [16, 0.3], [32, 0.15]]) {
-    const grid = Float32Array.from({ length: cells * cells }, Math.random), step = S / cells;
-    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
-      const gx = x / step, gy = y / step, x0 = Math.floor(gx), y0 = Math.floor(gy);
-      const ease = (f) => f * f * (3 - 2 * f), u = ease(gx - x0), v = ease(gy - y0);
-      const at = (i, j) => grid[((y0 + j) % cells) * cells + (x0 + i) % cells];
-      sum[y * S + x] += amp * ((at(0, 0) * (1 - u) + at(1, 0) * u) * (1 - v) + (at(0, 1) * (1 - u) + at(1, 1) * u) * v);
-    }
-  }
-  for (let i = 0; i < data.length; i++) data[i] = sum[i] * 255;
-  const t = new THREE.DataTexture(data, S, S, THREE.RedFormat);
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.minFilter = t.magFilter = THREE.LinearFilter;
-  t.needsUpdate = true;
-  return t;
-}
 
 // 一组粒子（环形缓冲区，满了就覆盖最早的）。CPU 只在发射时写入初始状态、只上传新增的一段；
 // 之后的位置、大小、透明度都由顶点着色器按“出生到现在的时间”直接算出，没有逐帧的计算和上传。
-const STRIDE = 15;
+const STRIDE = 12;
 class ParticlePool {
   constructor(N, uniforms) {
     this.N = N;
@@ -1082,18 +1062,18 @@ class ParticlePool {
     const attr = (name, size, offset) => g.setAttribute(name, new THREE.InterleavedBufferAttribute(this.buffer, size, offset));
     attr('position', 3, 0); attr('aBirth', 1, 3);
     attr('aVel', 3, 4); attr('aLife', 1, 7);
-    attr('aLook', 4, 8);                    // 大小、每秒变大多少、透明度、柔和程度
-    attr('aDyn', 3, 12);                    // 阻力、重力加速度（水滴 -9.8，气泡 + 上浮）、随机数
+    attr('aLook', 2, 8);                    // 大小、透明度
+    attr('aDyn', 2, 10);                    // 阻力、重力加速度（水滴 -9.8，气泡 + 上浮）
     this.uNow = { value: 0 };
     this.points = new THREE.Points(g, new THREE.ShaderMaterial({
       uniforms: { ...uniforms, uNow: this.uNow },
       vertexShader: /* glsl */`
-        attribute float aBirth, aLife; attribute vec3 aVel, aDyn; attribute vec4 aLook;
+        attribute float aBirth, aLife; attribute vec3 aVel; attribute vec2 aLook, aDyn;
         uniform float uScale, uNow;
-        varying float vAlpha, vSoft, vSeed;
+        varying float vAlpha;
         void main() {
-          float age = uNow - aBirth, k = aDyn.x, g = aDyn.y, soft = aLook.w;
-          vAlpha = 0.0; vSoft = soft; vSeed = aDyn.z;
+          float age = uNow - aBirth, k = aDyn.x, g = aDyn.y;
+          vAlpha = 0.0;
           gl_Position = vec4(2.0, 2.0, 2.0, 1.0); gl_PointSize = 0.0;      // 默认在画面外
           if (age < 0.0 || age >= aLife) return;
           // 匀加速 + 与速度成正比的阻力，有解析解
@@ -1103,44 +1083,23 @@ class ParticlePool {
             p += aVel * e;
             p.y += g / k * (age - e);
           } else p += aVel * age + vec3(0.0, 0.5 * g * age * age, 0.0);
-          // 落回海面的水滴和水雾、浮到海面的气泡消失
+          // 落回海面的水滴、浮到海面的气泡消失
           bool bubble = g > 0.0;
-          if (bubble ? p.y > -0.05 : p.y < (soft > 0.0 ? 0.0 : -0.05)) return;
+          if (bubble ? p.y > -0.05 : p.y < -0.05) return;
           // 粒子画成整块方片、深度只有一个，挡不住时会从海面边缘露出来：
           // 镜头在水下时只画水下的气泡（水滴落到 -0.05 米消失，所以界线取 -0.06），镜头在水上时不画气泡
           if ((cameraPosition.y < 0.0 && p.y > -0.06) || (cameraPosition.y >= 0.0 && p.y < -0.05)) return;
-          float t = age / aLife, a = aLook.z;
-          if (soft > 0.0) {
-            // 气流：相邻的水雾一起被带偏，散成一缕一缕
-            p += 0.4 * min(age, 1.5) * vec3(sin(p.y * 1.9 + p.z * 0.8 + age * 1.1), 0.35 * sin(p.x * 1.6 + p.z * 1.3), sin(p.x * 0.9 - p.y * 1.7 + age * 0.9));
-            a *= sin(3.14159 * min(1.0, t * 1.15));
-          } else if (bubble) a *= min(1.0, aLife - age);
+          vAlpha = aLook.y * min(1.0, (aLife - age) * (bubble ? 1.0 : 2.5));   // 快消失时变淡
           vec4 mv = modelViewMatrix * vec4(p, 1.0);
-          float z = max(-mv.z, 0.1), px = (aLook.x + aLook.y * age) * uScale / z;
-          if (soft > 0.0) {
-            a *= min(1.0, px * px / 2.25); px = max(px, 1.5);   // 远处不足 1.5 像素：改为变淡，不闪烁
-            a *= smoothstep(0.5, 3.0, z);                        // 贴着镜头的水雾会铺满整个屏幕，又糊又费 GPU
-          }
-          if (a < 0.002) return;
-          vAlpha = a;
           gl_Position = projectionMatrix * mv;
-          gl_PointSize = px;
+          gl_PointSize = aLook.x * uScale / max(-mv.z, 0.1);
         }`,
       fragmentShader: /* glsl */`
-        uniform vec3 uLight; uniform sampler2D tNoise;
-        varying float vAlpha, vSoft, vSeed;
+        uniform vec3 uLight; varying float vAlpha;
         void main() {
-          vec2 q = gl_PointCoord - 0.5;
-          float r = length(q) * 2.0;
+          float r = length(gl_PointCoord - 0.5) * 2.0;
           if (r > 1.0) discard;
-          float a = mix(1.0 - smoothstep(0.55, 1.0, r), pow(1.0 - r, 1.6), vSoft) * vAlpha;
-          if (vSoft > 0.0) {
-            float c = cos(vSeed * 6.28), s = sin(vSeed * 6.28);
-            float n = texture2D(tNoise, mat2(c, s, -s, c) * q * 0.55 + vec2(vSeed * 7.3, vSeed * 3.1)).r;
-            a *= 1.8 * smoothstep(0.3, 0.75, n);
-          }
-          vec3 col = mix(vec3(0.95, 1.0, 1.05), vec3(0.85, 0.9, 0.95), vSoft) * uLight;
-          gl_FragColor = vec4(col, a);
+          gl_FragColor = vec4(vec3(0.95, 1.0, 1.05) * uLight, (1.0 - smoothstep(0.55, 1.0, r)) * vAlpha);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
         }`,
@@ -1153,13 +1112,13 @@ class ParticlePool {
     this.points.onAfterRender = () => { this.ready = true; };
   }
 
-  spawn(x, y, z, vx, vy, vz, size, alpha, soft, life, grow = 0, drag = 0, grav = -9.8) {
-    const d = this.data, o = this.next * STRIDE, birth = this.time;
+  // delay：过多少秒才出现
+  spawn(x, y, z, vx, vy, vz, size, alpha, life, drag = 0, grav = -9.8, delay = 0) {
+    const d = this.data, o = this.next * STRIDE, birth = this.time + delay;
     this.next = (this.next + 1) % this.N; this.added++;
     d[o] = x; d[o + 1] = y; d[o + 2] = z; d[o + 3] = birth;
     d[o + 4] = vx; d[o + 5] = vy; d[o + 6] = vz; d[o + 7] = life;
-    d[o + 8] = size; d[o + 9] = grow; d[o + 10] = alpha; d[o + 11] = soft;
-    d[o + 12] = drag; d[o + 13] = grav; d[o + 14] = Math.random();
+    d[o + 8] = size; d[o + 9] = alpha; d[o + 10] = drag; d[o + 11] = grav;
     this.end = Math.max(this.end, birth + life);
   }
 
@@ -1183,12 +1142,15 @@ class ParticlePool {
   }
 }
 
+// 喷气的三个喷出点：等腰三角形的顶点，[向右, 向前]（米，相对三角形中心）。相距只有几厘米，看上去就是一个点，
+// 分成三股只是为了让水柱不规则
+const BLOW_POINTS = [[0, 0.04], [-0.03, -0.02], [0.03, -0.02]];
 class Splash {
   constructor(env) {
     this.env = env;
     this.object = new THREE.Group();
     this.uScale = { value: 800 };
-    const uniforms = { uScale: this.uScale, uLight: env.uniforms.uLight, tNoise: { value: makeNoiseTexture() } };
+    const uniforms = { uScale: this.uScale, uLight: env.uniforms.uLight };
     this.particles = new ParticlePool(14000, uniforms);
     this.object.add(this.particles.points);
 
@@ -1199,7 +1161,6 @@ class Splash {
     this.exitAge = new Map();
   }
 
-  // soft：0 = 水滴或气泡，1 = 雾团
   spawn(...args) { this.particles.spawn(...args); }
 
   // 水滴：出水时贴着身体往上冲成水幕；入水时向外溅开成水冠
@@ -1210,8 +1171,31 @@ class Splash {
       const up = entering ? s * (0.25 + Math.random() * 0.8) + 1.5 : s * (0.55 + Math.random() * 0.5);
       this.spawn(x + Math.cos(a) * rr, 0.05, z + Math.sin(a) * rr,
         Math.cos(a) * out, up, Math.sin(a) * out,
-        0.03 + Math.random() * 0.09, 0.6, 0, 3);
+        0.03 + Math.random() * 0.09, 0.6, 3);
     }
+  }
+
+  // 鲸鱼换气：水从 3 个固定的喷出点冲出，喷出点是等腰三角形的三个顶点（顶角朝吻端），p 是三角形中心，front 是它前方的一点。
+  // 每次喷气给每个喷出点算出不同的最高高度和水量；水滴离开喷出点以后只受重力，走抛物线（初速度 v = √(2gh)）
+  blow(p, front) {
+    const R = (a, b) => a + Math.random() * (b - a), G = () => (R(-1, 1) + R(-1, 1) + R(-1, 1)) / 1.7;   // G：近似正态分布
+    const len = Math.hypot(front.x - p.x, front.z - p.z) || 1, fx = (front.x - p.x) / len, fz = (front.z - p.z) / len;   // 前方（水平）
+    const y0 = Math.max(p.y, 0) + 0.05;
+    const tops = [R(3.8, 4.8), R(2.6, 3.6), R(1.5, 2.4)].sort(() => Math.random() - 0.5);      // 三股的最高高度（米），随机分给三个点
+    BLOW_POINTS.forEach(([side, ahead], j) => {
+      const ox = fx * ahead - fz * side, oz = fz * ahead + fx * side;
+      const top = tops[j], count = Math.round(R(350, 1100)), last = R(0.35, 0.6), start = R(0, 0.08);   // 水量、喷多久、先后
+      // 从三角形中心向外略微张开，再加一点随机偏斜（水平速度 / 竖直速度）
+      const tx = ox * 0.8 + G() * 0.04, tz = oz * 0.8 + G() * 0.04, beat = R(9, 16), phase = R(0, 6.28);
+      for (let n = 0; n < count; n++) {
+        // 喷出的力量：先强后弱，中间有起伏；同一时刻的水滴快慢也略有不同
+        const t = Math.random(), power = (1 - 0.55 * t * t) * (0.9 + 0.1 * Math.sin(phase + beat * t)) * (1 - 0.45 * Math.random() ** 2);
+        const v = Math.sqrt(2 * 9.8 * top * power);
+        this.spawn(p.x + ox + G() * 0.03, y0, p.z + oz + G() * 0.03, v * (tx + G() * 0.06), v, v * (tz + G() * 0.06),
+          R(0.02, 0.05) + 0.04 * Math.random() ** 4, R(0.45, 0.8), 3, 0, -9.8, start + last * t);
+      }
+    });
+    this.env.waveImpulse(p.x, p.z, 0.02);
   }
 
   // 身体第 i 个点穿过海面：vy > 0 出水，vy < 0 入水
@@ -1260,7 +1244,7 @@ class Splash {
         const y = -0.3 - Math.random() * Math.max(0.3, depth + 0.3);
         this.spawn(x, y, z,
           (Math.random() - 0.5) * 0.4, 0.2 + Math.random() * 0.4, (Math.random() - 0.5) * 0.4,
-          (e.fin ? 0.05 : 0.03) + Math.random() * 0.08, 0.7, 0, 4 + Math.random() * 3, 0, 1.2, 1.2);
+          (e.fin ? 0.05 : 0.03) + Math.random() * 0.08, 0.7, 4 + Math.random() * 3, 1.2, 1.2);
       }
       if (e.drop >= e.nDrop && e.bub >= e.nBub) this.entries.delete(i);
     }
@@ -1308,7 +1292,7 @@ class Splash {
           for (let k = 0; k < n; k++) {
             this.spawn(p.x + (Math.random() - 0.5) * 1.6, p.y - Math.random() * 0.8, p.z + (Math.random() - 0.5) * 1.6,
               vx * 0.6 + (Math.random() - 0.5), vy * 0.5, vz * 0.6 + (Math.random() - 0.5),
-              0.03 + Math.random() * 0.07, 0.55, 0, 2.5);
+              0.03 + Math.random() * 0.07, 0.55, 2.5);
           }
         }
         if (p.y < 0) this.exitAge.delete(i);

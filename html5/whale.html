@@ -833,6 +833,7 @@ new GLTFLoader().load(MODEL_URL, (gltf) => {
     }
     sk.userData.aimLocal = sk.worldToLocal(S.clone().lerp(T, 0.5));     // 鲸鱼按钮的注视点：头部中心（头骨中段）
     sk.userData.blowLocal = sk.worldToLocal(BLOWHOLE.clone());          // 喷气孔（睡眠中换气时从这里喷气）
+    sk.userData.blowFront = sk.worldToLocal(BLOWHOLE.clone().add(new THREE.Vector3(0, 0, 1)));   // 它前方 1 米，用来定方向
   }
   calibrate(gltf.animations.find((a) => a.name === 'breach'));
   model.updateMatrixWorld(true);          // calibrate 把骨骼放回了静止姿势，但世界矩阵还停在采样的最后一帧，下面要按静止姿势取点
@@ -1036,9 +1037,9 @@ function poseWhale(st) {
 }
 
 // ------------------------------------------------------------ 换气时喷气
-// 喷气孔在头顶、吻端后约 3.3 米（静止姿势、模型坐标）。座头鲸的喷气是一团约 3 米高、蓬松的水雾
+// 喷气孔在头顶、吻端后约 3.3 米（静止姿势、模型坐标）。喷出的水滴见 env/ocean.js 的 blow()
 const BLOWHOLE = new THREE.Vector3(0, 3.82, 4.0);
-const _blow = new THREE.Vector3();
+const _blow = new THREE.Vector3(), _blowFront = new THREE.Vector3();
 let lastBlow = '';
 function updateBlow(st) {
   const sk = byName.skull;
@@ -1047,13 +1048,8 @@ function updateBlow(st) {
   if (id === lastBlow) return;
   lastBlow = id;
   _blow.copy(sk.userData.blowLocal).applyMatrix4(sk.matrixWorld);
-  for (let i = 0; i < 70; i++) {
-    const a = Math.random() * Math.PI * 2, r = Math.random() * 0.25, out = 0.2 + Math.random() * 0.7;
-    ocean.splash.spawn(_blow.x + Math.cos(a) * r, Math.max(_blow.y, 0) + 0.05, _blow.z + Math.sin(a) * r,
-      Math.cos(a) * out, 5 + Math.random() * 4, Math.sin(a) * out,
-      0.3 + Math.random() * 0.5, 0.2, 1, 1.6 + Math.random() * 1.6, 1.2 + Math.random() * 1.4, 1.8, -1.0);
-  }
-  ocean.waveImpulse(_blow.x, _blow.z, 0.02);
+  _blowFront.copy(sk.userData.blowFront).applyMatrix4(sk.matrixWorld);
+  ocean.splash.blow(_blow, _blowFront);
 }
 
 // ------------------------------------------------------------ 时间：UTC 0:00 起每 10 分钟一个周期

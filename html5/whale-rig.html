@@ -249,6 +249,7 @@ modelUrl().then((url) => new GLTFLoader().load(url, (gltf) => {
     }
     // 喷气孔（睡眠换气时从这里喷气；与 whale.html 的 BLOWHOLE 相同，模型坐标）
     sk.userData.blowLocal = sk.worldToLocal(new THREE.Vector3(0, 3.82, 4.0).applyMatrix4(model.matrixWorld));
+    sk.userData.blowFront = sk.worldToLocal(new THREE.Vector3(0, 3.82, 5.0).applyMatrix4(model.matrixWorld));   // 它前方 1 米，用来定方向
   }
   buildSkeletonView();
   buildLegend();
@@ -623,14 +624,8 @@ const LOB_BLOW = 3.4;
 function blow() {
   const sk = byName.skull;
   if (!sk) return;
-  const p = sk.userData.blowLocal.clone().applyMatrix4(sk.matrixWorld);
-  for (let i = 0; i < 70; i++) {
-    const a = Math.random() * Math.PI * 2, r = Math.random() * 0.25, out = 0.2 + Math.random() * 0.7;
-    ocean.splash.spawn(p.x + Math.cos(a) * r, Math.max(p.y, 0) + 0.05, p.z + Math.sin(a) * r,
-      Math.cos(a) * out, 5 + Math.random() * 4, Math.sin(a) * out,
-      0.3 + Math.random() * 0.5, 0.2, 1, 1.6 + Math.random() * 1.6, 1.2 + Math.random() * 1.4, 1.8, -1.0);
-  }
-  ocean.waveImpulse(p.x, p.z, 0.02);
+  const at = (v) => v.clone().applyMatrix4(sk.matrixWorld);
+  ocean.splash.blow(at(sk.userData.blowLocal), at(sk.userData.blowFront));
 }
 // 拍尾：整片尾鳍平着砸在水面上。尾鳍宽约 4 米，骨头只在中线上，所以在网格里找到左右鳍尖，
 // 沿“鳍尖 – 中线 – 鳍尖”取一排点；这排点的中点由上往下快速穿过海面的那一刻，沿整片尾鳍溅起水花
@@ -679,7 +674,7 @@ function updateFlukes(dt) {
   flukes.wet = y < 0 ? 1 : (flukes.wet ?? 0) * Math.exp(-dt / 0.9);
   if (y > 0.2) for (const { world: p } of flukes.pts) for (let n = flukes.wet * 110 * dt; n > Math.random(); n--) {
     ocean.splash.spawn(p.x + (Math.random() - 0.5) * 0.6, p.y - Math.random() * 0.3, p.z + (Math.random() - 0.5) * 0.4,
-      (Math.random() - 0.5) * 0.6, vy * 0.3, (Math.random() - 0.5) * 0.6, 0.03 + Math.random() * 0.06, 0.55, 0, 2.5);
+      (Math.random() - 0.5) * 0.6, vy * 0.3, (Math.random() - 0.5) * 0.6, 0.03 + Math.random() * 0.06, 0.55, 2.5);
   }
 }
 function slapWater() {
@@ -690,12 +685,12 @@ function slapWater() {
     for (let i = 0; i < 170; i++) {
       const a = R(0, Math.PI * 2), out = R(2, 8), up = R(1.5, 9.5) * (1 - 0.25 * Math.abs(side));
       S.spawn(p.x + R(-0.4, 0.4), 0.05, p.z + R(-0.6, 0.6), Math.cos(a) * out + side * 2.5, up, Math.sin(a) * out - 1.0,
-        R(0.03, 0.12), 0.65, 0, 3);
+        R(0.03, 0.12), 0.65, 3);
     }
-    // 打碎的白色水雾
-    for (let i = 0; i < 13; i++) {
-      S.spawn(p.x + R(-0.5, 0.5), R(0.2, 0.9), p.z + R(-0.8, 0.8), side * 2 + R(-1.5, 1.5), R(1, 4.5), R(-2.5, 1.5),
-        R(0.8, 2.0), 0.17, 1, R(0.8, 1.7), R(1.0, 2.4), 1.1, -1.2);
+    // 打碎的细小水滴
+    for (let i = 0; i < 90; i++) {
+      S.spawn(p.x + R(-0.5, 0.5), R(0.05, 0.6), p.z + R(-0.8, 0.8), side * 2 + R(-2, 2), R(1, 6.5), R(-3, 1.8),
+        R(0.015, 0.05), R(0.3, 0.6), 3);
     }
     if (k % 4 === 0) ocean.waveImpulse(p.x, p.z, -0.03);
   });
