@@ -43,7 +43,6 @@ nav a:hover { text-decoration: underline; text-underline-offset: 6px; }
 .hero { position: relative; height: 100vh; height: 100svh; min-height: 560px; overflow: hidden; display: flex; align-items: flex-end; color: #fff;
   background: var(--sea) url(assets/hero-wide.jpg) center / cover; }
 .hero picture img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-.hero::after { content: ""; position: absolute; inset: 0; background: linear-gradient(#00284ae6, #00284a99 64px, transparent 24%, transparent 55%, #002c4fd9), linear-gradient(90deg, #002c4fb3, transparent 55%); }
 .hero-text { position: relative; z-index: 1; display: grid; gap: 18px; padding-bottom: clamp(32px, 7vh, 72px); }
 h1 { font-size: clamp(2rem, 1.25rem + 2.8vw, 3.5rem); line-height: 1.15; }
 body:lang(en) h1 { text-wrap: pretty; }
@@ -64,6 +63,7 @@ body:lang(ja) .hero-text p { word-break: auto-phrase; }
 .intro img { width: 100%; border-radius: 14px; background: var(--sea); }
 .grid { display: grid; gap: 48px; margin-top: 48px; }
 .grid img { width: 100%; border-radius: 14px; aspect-ratio: 16 / 10; object-fit: cover; background: var(--sea); }
+.grid picture img { background: var(--sea) url(assets/sardines.jpg) center / cover; }   /* 动画加载好以前先显示截图 */
 .grid h3 { margin-top: 18px; }
 .grid p { color: var(--soft); margin-top: 6px; text-wrap: pretty; }
 .grid .wide { display: grid; grid-template-columns: 2fr 1fr; grid-template-rows: 1fr auto auto 1fr; column-gap: 40px; }
@@ -124,11 +124,12 @@ footer small { margin-left: auto; font-size: .875rem; }
 @media (max-width: 380px) { .top .brand span { display: none; } }
 @media (max-height: 480px) {   /* 手机横屏：首屏的文字要放得下 */
   .hero { min-height: 290px; }
+  .top:not(.solid, .open), .hero-text { text-shadow: 0 0 6px #002c4f, 0 0 12px #002c4f; } .btn { text-shadow: none; }
   .hero-text { gap: 6px; padding-bottom: 16px; }
   h1 { font-size: 1.75rem; }
   .actions { margin-top: 10px; }
   .btn { min-height: 44px; }
   .status { margin-top: 6px; }
 }
-@media (max-aspect-ratio: 4/5) { .hero::after { background: linear-gradient(#00284ae6, #00284a99 72px, transparent 22%, transparent 45%, #002c4fe6 72%); } .hero { background-image: url(assets/hero-tall.jpg); } }
+@media (max-aspect-ratio: 4/5) { .hero { background-image: url(assets/hero-tall.jpg); } }
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } * { transition: none !important; } }

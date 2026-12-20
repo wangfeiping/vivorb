@@ -110,6 +110,14 @@
 
     const cv = document.createElement('canvas'); cv.width = shot.w; cv.height = shot.h;
     const ctx = cv.getContext('2d'); ctx.imageSmoothingQuality = 'high';
+    const shade = () => {
+      ctx.globalAlpha = 1;
+      for (const [stops, x, y] of [[shot.shade.right, shot.w, 0], [shot.shade.down, 0, shot.h]]) if (stops) {
+        const g = ctx.createLinearGradient(0, 0, x, y);
+        for (const [p, c, a] of stops) g.addColorStop(p, `rgba(${c}, ${a})`);
+        ctx.fillStyle = g; ctx.fillRect(0, 0, shot.w, shot.h);
+      }
+    };
     const send = async (n) => { const r = await post(`/frame?n=${n}`, await new Promise((r) => cv.toBlob(r, 'image/png'))); if (!r.ok) throw new Error('frame'); };
     if (shot.school) await swimSchool(w, shot, start, T, step, sleep, state);
     if (shot.hunt) {                                                     // 放一群沙丁鱼，镜头由页面自己跟
@@ -136,6 +144,7 @@
       ctx.globalAlpha = 1; ctx.drawImage(view, 0, 0, shot.w, shot.h);
       if (n < K) { head.push(await createImageBitmap(cv)); continue; }
       if (n >= N) { ctx.globalAlpha = (n - N + 1) / (K + 1); ctx.drawImage(head[n - N], 0, 0); }
+      if (shot.shade) shade();
       await send(n % N);
     }
     await post('/done', JSON.stringify({ c: (start % 86400) % 600, T, frames: N, y: [A.y, B.y], turn: [A.turn, B.turn], climb: A.climb, vs: A.vs, hidden: document.hidden }));
