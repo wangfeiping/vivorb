@@ -89,6 +89,7 @@ body:lang(ja) .hero-text p { word-break: auto-phrase; }
 .stages li:nth-child(1)::before { transform: scale(.5); } .stages li:nth-child(2)::before { transform: scale(.65); } .stages li:nth-child(3)::before { transform: scale(.82); }
 .stages li:not(:last-child)::after { content: ""; position: absolute; left: 7px; top: 27px; bottom: -3px; width: 2px; background: #ffffff40; }
 .stages span { color: #cfe5f4; }
+.growth .slow { margin-top: 4px; }
 
 /* 常见问题 */
 .faq { background: var(--mist); padding-block: clamp(64px, 9vw, 112px); }
