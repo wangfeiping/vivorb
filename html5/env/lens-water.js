@@ -4,6 +4,7 @@
 //   const lens = new LensWater(renderer);
 //   lens.splash();                // 溅一次水花（参数：新增水滴大约占屏幕的比例，默认 0.5）
 //   每帧画完场景以后：lens.render()  // 没有水时什么也不做
+//   lens.render(line)             // 镜头可能入水时：line 是屏幕上的水线（ocean.waterline()），水线以下的水滴和雾被水带走
 //   lens.wet / lens.coverage / lens.fog   屏幕上有没有水 / 水滴占屏幕的比例 / 水雾的浓度（0–1）
 //
 // 做法：水滴画在一张二维画布上，每个像素存“法线 xy（红绿）、厚度（蓝）、有没有水（透明度，0.5 为边界）”，
@@ -159,6 +160,41 @@ export class LensWater {
     this.dirty = this.mistDirty = true;
   }
 
+  // ------------------------------------------------------------ 镜头入水
+  // 水线以下的屏幕泡在水里，没有水滴也没有雾；水线扫过的地方，退下去以后是干净的
+  _submerge() {
+    const line = this.line, { w, h } = this;
+    if (!line) return;
+    if (line.every((v) => v >= 1)) { this.clear(); return; }
+    if (line.every((v) => v <= 0)) return;
+    this.drops = this.drops.filter((d) => {
+      const y = this._lineY(d.x);
+      if (d.y > y) return false;
+      if (d.v || d.y + d.r < y) return true;
+      this._draw(this.still, d);                            // 水线碰到的：变成静止水，只切掉泡在水里的部分
+      return false;
+    });
+    for (const c of this.fog > 0 ? [this.still, this.mist] : [this.still]) this._cut(c);
+    this.dirty = true;
+    if (this.fog > 0) this.mistDirty = true;
+  }
+  _lineY(x) {                                               // 屏幕横坐标 x 处水线的纵坐标
+    if (!this.line) return Infinity;
+    const n = this.line.length - 1, f = Math.min(1, Math.max(0, x / this.w)) * n, i = Math.min(n - 1, Math.floor(f));
+    const v = this.line[i] + (this.line[i + 1] - this.line[i]) * (f - i);
+    return v <= 0 ? Infinity : (1 - v) * this.h;
+  }
+  _cut(c) {                                                 // 抹掉水线以下的部分
+    const { line, w, h } = this, n = line.length - 1;
+    c.globalCompositeOperation = 'destination-out';
+    c.beginPath();
+    c.moveTo(0, h + 1);
+    line.forEach((v, i) => c.lineTo(i / n * w, v <= 0 ? h + 1 : v >= 1 ? -1 : (1 - v) * h));
+    c.lineTo(w, h + 1);
+    c.fill();
+    c.globalCompositeOperation = 'source-over';
+  }
+
   // ------------------------------------------------------------ 画布
   _resize() {
     const w = innerWidth, h = innerHeight;
@@ -206,6 +242,7 @@ export class LensWater {
     this._slide(dt);
     this._dry(real);
     this._steam(real);
+    this._submerge();
     if (this.dirty) {
       const c = this.out;
       c.clearRect(0, 0, this.w, this.h);
@@ -216,6 +253,7 @@ export class LensWater {
         const k = f.t / f.dur;                             // 越近越大、越快
         this._draw(c, f, f.r * (0.1 + 0.9 * k * k), f.x0 + (f.x - f.x0) * k, f.y0 + (f.y - f.y0) * k);
       }
+      if (this.line) this._cut(c);
       this.waterTex.needsUpdate = true;
       this.measureDirty = true;
       this.dirty = false;
@@ -230,6 +268,7 @@ export class LensWater {
     this.flying = this.flying.filter((f) => {
       f.t += dt;
       if (f.t < f.dur) return true;
+      if (f.y > this._lineY(f.x)) return false;             // 落点在水下
       if (f.r < 9 * this.unit) this._draw(this.still, f);
       // grip：附着力，水滴比它大才会往下淌；多数大水滴挂着不动
       else this.drops.push({ x: f.x, y: f.y, r: f.r, sx: f.sx, v: 0, grip: rand(26, 190) * this.unit, trail: 0, rest: rand(0.3, 6) });
@@ -380,7 +419,8 @@ export class LensWater {
     this.camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   }
 
-  render() {
+  render(line = null) {
+    this.line = line;
     this._resize();
     this._update();
     if (!this.wet && this.fog <= 0) {

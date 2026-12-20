@@ -48,11 +48,17 @@
   .off { opacity: .4; pointer-events: none; }
   .act-btn, .splash-btn { min-width: 76px; }
 </style>
-<script type="importmap">
-{ "imports": {
-    "three": "./vendor/three/three.module.js",
-    "three/addons/": "./vendor/three/addons/"
-} }
+<script>
+// python3 -m http.server 不发缓存头，浏览器（尤其是手机）会直接用以前缓存的脚本，新页面配旧脚本会出错、画面停住。
+// 所以给 env/ 下的脚本地址加上本次打开的时间，每次都取最新的；用 importmap 映射，脚本之间互相引用时也是同一份。
+{
+  const imports = { 'three': './vendor/three/three.module.js', 'three/addons/': './vendor/three/addons/' }, v = Date.now();
+  for (const f of ['ocean', 'daylight', 'lens-water']) imports[`./env/${f}.js`] = `./env/${f}.js?v=${v}`;
+  const map = document.createElement('script');
+  map.type = 'importmap';
+  map.textContent = JSON.stringify({ imports });
+  document.head.append(map);
+}
 </script>
 </head>
 <body>
@@ -87,6 +93,7 @@
   <div class="row"><span>跃身出海</span><button class="act-btn" data-act="breach">▶ 预览</button></div>
   <div class="row"><span>侧身急转</span><button class="act-btn" data-act="turn" title="海面下侧翻、扬起胸鳍，绕一圈后翻回正面">▶ 预览</button></div>
   <div class="row"><span>翻身</span><button class="act-btn" data-act="roll" title="沿直线游，同时以身体为轴翻转一圈">▶ 预览</button></div>
+  <div class="row"><span>拍尾</span><button class="act-btn" data-act="lobtail" title="Lobtailing：头朝下、抬起尾鳍，连续拍击水面三次">▶ 预览</button></div>
   <div class="row"><span>睡眠</span><button class="act-btn" data-act="log" title="海面上漂着休息（logging）：背部露出水面，像一根横躺的原木；随浪起伏，隔一阵浮出换气">▶ 预览</button></div>
   <div class="row"><span>水花飞溅</span><button class="splash-btn" id="b-splash" title="水花溅到屏幕上；拖动手指或鼠标擦掉水滴，擦干以后才能再转动镜头">▶ 溅水花</button></div>
   <div class="stat" id="i-lens" hidden></div>
@@ -97,6 +104,7 @@
   <div class="row"><label for="o-view">视角</label>
     <select id="o-view">
       <option value="boat">船上</option>
+      <option value="tail">近看尾鳍</option>
       <option value="half">半水半空</option>
       <option value="far">远景（雪山）</option>
       <option value="under">水下</option>
@@ -133,6 +141,15 @@ import { DEFAULT_HOUR, formatHour } from './env/daylight.js';
 import { LensWater } from './env/lens-water.js';
 
 const MODEL_URL = './models/humpback-whale-rigged.glb';
+// 模型重新生成后（例如加了动作），浏览器可能还在用缓存的旧文件（python3 -m http.server 不发送缓存头）。
+// 先不经缓存问一下服务器上文件的修改时间，加在网址后面：文件变了就重新下载，没变仍用缓存
+async function modelUrl() {
+  try {
+    const r = await fetch(MODEL_URL, { method: 'HEAD', cache: 'no-store' });
+    const v = r.ok && (r.headers.get('ETag') ?? r.headers.get('Last-Modified'));
+    return v ? `${MODEL_URL}?v=${encodeURIComponent(v)}` : MODEL_URL;
+  } catch { return MODEL_URL; }
+}
 const $ = (id) => document.getElementById(id);
 
 const GROUPS = {
@@ -182,12 +199,12 @@ resize();
 let model, materials = [], bones = [], byName = {}, home, radius = 1;
 const pouchMeshes = [];                                  // 带「喉囊」形变目标的网格（身体、口腔各一块）
 let mixer, restPlacement;
-const actions = {};                                      // 烘焙进模型的动作：breach 跃身出海、turn 侧身急转、roll 翻身、log 睡眠
-const ACT_VIEW = { breach: 'boat', turn: 'under', roll: 'under', log: 'half' };   // 切换动作时的默认视角
+const actions = {};                                      // 烘焙进模型的动作：breach 跃身出海、turn 侧身急转、roll 翻身、lobtail 拍尾、log 睡眠
+const ACT_VIEW = { breach: 'boat', turn: 'under', roll: 'under', lobtail: 'tail', log: 'half' };   // 切换动作时的默认视角
 let boneLines, jointPts;
 const hiddenGroups = new Set();
 
-new GLTFLoader().load(MODEL_URL, (gltf) => {
+modelUrl().then((url) => new GLTFLoader().load(url, (gltf) => {
   model = gltf.scene;
   const box = new THREE.Box3().setFromObject(model);
   const size = box.getSize(new THREE.Vector3());
@@ -273,7 +290,7 @@ new GLTFLoader().load(MODEL_URL, (gltf) => {
     ? '请通过本地 HTTP 服务打开本页（例如运行 python3 html5/tools/serve.py）。'
     : String(err && err.message || err);
   $('loading').innerHTML = `<div id="error">模型加载失败<br>${hint}</div>`;
-});
+}));
 
 // ------------------------------------------------------------ 骨骼可视化
 function buildSkeletonView() {
@@ -440,8 +457,8 @@ $('b-collapse').addEventListener('click', (e) => {
   e.currentTarget.title = collapsed ? '展开控制面板' : '收起控制面板';
 });
 
-// ------------------------------------------------------------ 动作：跃身出海、侧身急转、翻身、睡眠
-// 动画片段 breach、turn、roll、log 由 tools/whale_actions.py 烘焙进模型，海面在模型坐标 y = 0。
+// ------------------------------------------------------------ 动作：跃身出海、侧身急转、翻身、拍尾、睡眠
+// 动画片段 breach、turn、roll、lobtail、log 由 tools/whale_actions.py 烘焙进模型，海面在模型坐标 y = 0。
 // 每个动作有自己的“▶ 预览”按钮；时间、播放速度、循环、海洋环境、视角对当前的动作起作用。
 const SKY = new THREE.Color(0x9cc4dc), STUDIO_BG = scene.background.clone();
 // 海洋环境（海面、天空、雪山、水下、浪花）：见 env/ocean.js
@@ -450,15 +467,26 @@ const ocean = new OceanEnvironment({ renderer, scene, camera, sun, hemi, base: '
 const tracked = () => bones.filter((b) => b.userData.deform && (b.userData.group === 'skull' ||
   /^(C1|T\d+|L\d+|Ca\d+)$/.test(b.name) || /^(humerus|carpus)_|^digit[2345]_\d_/.test(b.name)));
 let trackList = null, trackPts = null, trackUpper = null, trackFins = null, lastTime = 0;
+let trackOf = null;       // 上面这些是为哪一类动作准备的（拍尾时尾部的点另外处理）
 const headSamples = [];   // 头部的附加跟踪点 { bone, local }
 const VIEWS = {
   boat:  { pos: [34, 3, 6],    target: [0, -1, 1] },
+  tail:  { pos: [15, 2.6, 3.8], target: [0, 0.8, -5.7] },   // 相对鲸鱼胸部的前后位置，跟着鲸鱼前进（见 followTail）
   half:  { pos: [28, 0.04, 11], target: [0, 0.6, 0] },
   far:   { pos: [95, 7, 60],   target: [0, 2, -4] },
   under: { pos: [22, -9, 14],  target: [0, -4, 0] },
   up:    { pos: [9, -16, 6],   target: [0, -2, 0] },
 };
+// “近看尾鳍”：镜头和注视点随鲸鱼一起前进（只沿前后方向；仍可以转动、缩放）
+const tailCam = { on: false, z: 0 };
+function followTail() {
+  if (!tailCam.on) return;
+  const z = byName.T5.getWorldPosition(_fl).z, dz = z - tailCam.z;
+  tailCam.z = z;
+  camera.position.z += dz; controls.target.z += dz;
+}
 function setView(name) {
+  tailCam.on = name === 'tail'; tailCam.z = 0;
   const v = VIEWS[name];
   camera.position.set(...v.pos);
   controls.target.set(...v.target);
@@ -486,6 +514,7 @@ function selectAction(name) {
   const was = breachAction;
   breach.name = name;
   breachAction = actions[name];
+  flukes.prevY = flukes.spray = null;
   $('o-time').max = breachAction.getClip().duration;
   $('o-time').value = 0; $('v-time').textContent = '0.0s';
   $('o-view').value = ACT_VIEW[name];
@@ -521,6 +550,7 @@ function enterBreach() {
 function exitBreach() {
   if (!breach.active) return;
   breach.active = false;
+  flukes.spray = null;
   setPlaying(false);
   breachAction.stop();
   applyPose();                                     // 所有骨骼回到静止姿势（含 root 的位置）
@@ -588,6 +618,8 @@ function updateDaylight(dt) {
 
 // 睡眠（log）片段里喷气的时刻：whale_actions.py 的 LOG_BREATH_T + LOG_BLOW。喷气与 whale.html 的 updateBlow 相同
 const LOG_BLOW = 35;
+// 拍尾（lobtail）片段里喷气的时刻：whale_actions.py 的 LOB_BLOW
+const LOB_BLOW = 3.4;
 function blow() {
   const sk = byName.skull;
   if (!sk) return;
@@ -600,6 +632,74 @@ function blow() {
   }
   ocean.waveImpulse(p.x, p.z, 0.02);
 }
+// 拍尾：整片尾鳍平着砸在水面上。尾鳍宽约 4 米，骨头只在中线上，所以在网格里找到左右鳍尖，
+// 沿“鳍尖 – 中线 – 鳍尖”取一排点；这排点的中点由上往下快速穿过海面的那一刻，沿整片尾鳍溅起水花
+const flukes = { pts: null, prevY: null, spray: null };
+// 镜头在尾鳍后方太近时，拍起的水花会溅到屏幕上（见 env/lens-water.js）：离得越近，水滴越多
+const SPRAY_NEAR = 3, SPRAY_FAR = 11;             // 米：不到 NEAR 水最多，超过 FAR 溅不到
+const SPRAY_COVER = [0.1, 0.6];                   // 最远、最近时新增水滴占屏幕的比例
+const SPRAY_SPEED = 12;                           // 米/秒：水花飞到镜头前的速度
+function sprayLens() {
+  const c = flukes.pts[4].world, dx = camera.position.x - c.x, dy = Math.max(camera.position.y, 0), dz = camera.position.z - c.z;
+  if (!ocean.enabled || (camera.position.y < 0 && !ocean.split)) return;   // 镜头全在水下：没有水花飞来
+  if (-dz < Math.abs(dx) * 0.4) return;                      // 只算后方（-Z，正后方左右各约 70° 以内）
+  const d = Math.min(...flukes.pts.map((p) => Math.hypot(camera.position.x - p.world.x, dy, camera.position.z - p.world.z)));
+  if (d > SPRAY_FAR) return;
+  const k = 1 - THREE.MathUtils.smoothstep(d, SPRAY_NEAR, SPRAY_FAR);
+  flukes.spray = { t: d / SPRAY_SPEED, cover: THREE.MathUtils.lerp(...SPRAY_COVER, k) };
+}
+const _fl = new THREE.Vector3();
+function findFlukes() {
+  // 静止姿势下（模型坐标，+Z 朝头）尾部最宽处的顶点；固定在最靠近的尾椎上
+  const tip = { L: null, R: null }, geo = pouchMeshes[0]?.[0] ?? model.getObjectByProperty('isSkinnedMesh', true);
+  const pos = geo.geometry.attributes.position, tailZ = byName.Ca14.userData.tail[2];
+  for (let i = 0; i < pos.count; i++) {
+    if (pos.getZ(i) > tailZ + 1.5) continue;
+    _fl.fromBufferAttribute(pos, i);
+    if (!tip.L || _fl.x > tip.L.x) tip.L = _fl.clone();
+    if (!tip.R || _fl.x < tip.R.x) tip.R = _fl.clone();
+  }
+  const bone = byName.Ca14, mid = new THREE.Vector3(...bone.userData.tail);
+  // 骨骼静止姿势的世界矩阵 = 蒙皮绑定矩阵的逆
+  const sk = geo.skeleton, inv = sk.boneInverses[sk.bones.indexOf(bone)];
+  flukes.pts = [];
+  for (let k = -4; k <= 4; k++) {
+    const local = mid.clone().lerp(k < 0 ? tip.R : tip.L, Math.abs(k) / 4 * 0.9).applyMatrix4(inv);
+    flukes.pts.push({ bone, local, world: new THREE.Vector3() });
+  }
+}
+function updateFlukes(dt) {
+  if (!flukes.pts) findFlukes();
+  for (const p of flukes.pts) p.world.copy(p.local).applyMatrix4(p.bone.matrixWorld);
+  const y = flukes.pts[4].world.y, vy = flukes.prevY === null || dt <= 0 ? 0 : (y - flukes.prevY) / dt;
+  if (flukes.prevY > 0 && y <= 0 && vy < -2) { slapWater(); sprayLens(); }
+  if (flukes.spray && (flukes.spray.t -= dt) <= 0) { lens.splash(flukes.spray.cover); flukes.spray = null; }
+  flukes.prevY = y;
+  // 刚出水的尾鳍后缘往下淌水，举高以后渐渐淌完
+  flukes.wet = y < 0 ? 1 : (flukes.wet ?? 0) * Math.exp(-dt / 0.9);
+  if (y > 0.2) for (const { world: p } of flukes.pts) for (let n = flukes.wet * 110 * dt; n > Math.random(); n--) {
+    ocean.splash.spawn(p.x + (Math.random() - 0.5) * 0.6, p.y - Math.random() * 0.3, p.z + (Math.random() - 0.5) * 0.4,
+      (Math.random() - 0.5) * 0.6, vy * 0.3, (Math.random() - 0.5) * 0.6, 0.03 + Math.random() * 0.06, 0.55, 0, 2.5);
+  }
+}
+function slapWater() {
+  const R = (a, b) => a + Math.random() * (b - a), S = ocean.splash;
+  flukes.pts.forEach(({ world: p }, k) => {
+    const side = (k - 4) / 4;                       // -1 … 1：从右鳍尖到左鳍尖
+    // 水帘：被尾鳍从两侧和后方挤出来，贴着水面向外、向上飞
+    for (let i = 0; i < 170; i++) {
+      const a = R(0, Math.PI * 2), out = R(2, 8), up = R(1.5, 9.5) * (1 - 0.25 * Math.abs(side));
+      S.spawn(p.x + R(-0.4, 0.4), 0.05, p.z + R(-0.6, 0.6), Math.cos(a) * out + side * 2.5, up, Math.sin(a) * out - 1.0,
+        R(0.03, 0.12), 0.65, 0, 3);
+    }
+    // 打碎的白色水雾
+    for (let i = 0; i < 13; i++) {
+      S.spawn(p.x + R(-0.5, 0.5), R(0.2, 0.9), p.z + R(-0.8, 0.8), side * 2 + R(-1.5, 1.5), R(1, 4.5), R(-2.5, 1.5),
+        R(0.8, 2.0), 0.17, 1, R(0.8, 1.7), R(1.0, 2.4), 1.1, -1.2);
+    }
+    if (k % 4 === 0) { S.foam(p.x, p.z, R(0.9, 1.3)); ocean.waveImpulse(p.x, p.z, -0.03); }
+  });
+}
 function updateBreach(dt) {
   const step = breach.playing ? dt * +$('o-rate').value : 0;
   if (breach.playing) {
@@ -610,6 +710,7 @@ function updateBreach(dt) {
     $('v-time').textContent = breachAction.time.toFixed(1) + 's';
   }
   model.updateMatrixWorld(true);
+  followTail();
   if (breachAction.time < lastTime) ocean.resetTracking();      // 循环回到开头：不要把瞬移当成出入水
   // 睡眠：漂在海面随浪起伏、换气时头部进出水面，都不溅水花；换气抬头时从喷气孔喷一口气
   if (breach.name === 'log') {
@@ -619,9 +720,17 @@ function updateBreach(dt) {
     ocean.update(dt * +$('o-rate').value);
     return;
   }
+  if (breach.name === 'lobtail') {
+    if (breach.playing && lastTime < LOB_BLOW && breachAction.time >= LOB_BLOW) blow();
+    if (breachAction.time < lastTime || !breach.playing) flukes.prevY = null;
+    updateFlukes(step);
+  }
   lastTime = breachAction.time;
   if (breach.playing) {
-    trackList ??= tracked();
+    // 拍尾的水花由 updateFlukes 产生；尾柄到尾鳍的骨头又短又密，都跟踪的话同一处会堆起一大团泡沫
+    const lob = breach.name === 'lobtail';
+    if (trackOf !== lob) { trackOf = lob; trackList = trackPts = trackUpper = trackFins = null; ocean.resetTracking(); }
+    trackList ??= tracked().filter((b) => !lob || !/^Ca/.test(b.name) || ['Ca2', 'Ca5', 'Ca8'].includes(b.name));
     trackPts ??= trackList.concat(headSamples).map(() => new THREE.Vector3());
     trackUpper ??= trackList.map((b, i) => (b.userData.group === 'skull' || /^(C1|T\d+)$/.test(b.name) ? i : -1)).filter((i) => i >= 0)
       .concat(headSamples.map((h, k) => trackList.length + k));
@@ -660,7 +769,7 @@ function updateControls() {
   camera.lookAt(controls.target);
 }
 
-// ------------------------------------------------------------ 水花飞溅到屏幕上（单独一项，任何动作、静止姿势时都可以用），见 env/lens-water.js
+// ------------------------------------------------------------ 水花飞溅到屏幕上（单独一项，任何动作、静止姿势时都可以用；拍尾时镜头在尾鳍后方太近也会溅到，见 sprayLens），见 env/lens-water.js
 const lens = new LensWater(renderer);
 $('b-splash').addEventListener('click', () => lens.splash());
 setInterval(() => {
@@ -676,7 +785,7 @@ renderer.setAnimationLoop(() => {
   updateControls();
   if (boneLines) { model.updateMatrixWorld(true); if (boneLines.visible) updateSkeletonView(); }
   if (ocean.enabled) ocean.render(); else renderer.render(scene, camera);
-  lens.render();
+  lens.render(lens.wet || lens.fog > 0 ? ocean.waterline() : null);      // 镜头入水：水线以下没有水滴
 });
 
 // 供以后开发和调试：在控制台用 whale.bones / whale.byName['Ca10'] 访问骨骼
@@ -731,7 +840,7 @@ setInterval(() => {
 }, 100);
 
 window.whale = { get bones() { return bones; }, get byName() { return byName; }, get mixer() { return mixer; },
-  get breachAction() { return breachAction; }, actions, selectAction, enterBreach, exitBreach, ocean, lens, camera, setView, THREE };
+  get breachAction() { return breachAction; }, actions, flukes, selectAction, enterBreach, exitBreach, ocean, lens, camera, controls, setView, THREE };
 </script>
 </body>
 </html>

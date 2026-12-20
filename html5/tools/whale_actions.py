@@ -360,11 +360,94 @@ def log(t, ctx):
     return body, rots
 
 
+# ---------------------------------------------------------------- 拍尾（lobtail，lobtailing）
+# 照实拍：在海面喷一口气，头往下扎，背部斜着停在水里，尾柄拱出水面成一道弧，尾鳍从弧顶垂下，再弯着举出水面
+# （实拍到这里结束）。拍击按常见的拍尾：尾鳍约 0.5 秒内平着砸在水面上，连拍三次。
+# 拍尾时躯干（头、胸）的姿势不变，慢慢向前游，随浮力变化缓缓下沉；动作由胸椎末端以后的身体完成，分三段弯：
+#   尾根（胸椎末端 – 腰椎 – 尾柄前段）负责举起、拍下；尾端（尾柄）滞后：举起时往下垂，拍下时被拖得向上翘，
+#   落水后跟着弯下去，所以尾巴始终是弧形，不是一根直棍；尾鳍根部在拍下时被水和空气顶着，微微翘起。
+# 躯干是尾巴的着力点，胸鳍是全身的着力点：胸鳍和尾巴同频、反向划动，像跷跷板的两端：
+# 举尾时胸鳍向下压水，拍下时胸鳍向上抬，比尾巴早一点发力；鳍尖滞后弯曲。
+# 下压是用力的一程，鳍面摊平推水；抬起是回程，鳍面先转到前缘朝上、顺着运动方向竖起来切水，减小阻力，到位后再放平。
+# 时间轴（秒）：0–4 上浮换气；4–8 低头、拱起尾柄；约 10.0、13.8、17.6 拍击水面；19–25 下沉，恢复游动
+LOB_LEN = 25.0
+LOB_SLAPS = (10.0, 13.8, 17.6)
+LOB_BLOW = 3.4           # 喷气的时刻（whale-rig.html 在这一刻放出水雾）
+LOB_V = 1.1              # 拍尾时向前游的速度（米/秒）；前后是游弋的速度 TURN_V
+# (t, (重心 Z, 俯仰角°[抬头为正]))；8–18.8 秒姿势不变，只下沉约 0.5 米
+LOB_PATH = [(0.0, (-3.6, 8)), (1.5, (-2.0, 10)), (3.0, (-0.8, 4)), (4.2, (-0.7, -3)), (5.6, (-1.1, -14)),
+            (7.0, (-1.65, -24)), (8.2, (-1.85, -26)), (10.0, (-1.9, -26)), (14.0, (-2.1, -26)),
+            (17.8, (-2.35, -26)), (19.2, (-2.7, -24)), (21.5, (-4.0, -13)), (25.0, (-4.6, 0))]
+# 尾根、尾端、尾鳍根部各自总的弯曲（弧度，抬尾为正）
+LOB_ROOT = [(0.0, 0.0), (3.0, 0.0), (4.8, -0.05), (6.4, -0.12), (7.6, -0.05)]
+LOB_TIP = [(0.0, 0.0), (3.0, 0.0), (4.8, -0.15), (6.4, -0.55), (7.6, -0.8)]
+LOB_FLUKE = [(0.0, 0.0), (7.6, 0.0)]
+LOB_FIN = [(0.0, -0.1), (4.0, -0.1), (6.0, 0.15), (7.6, 0.3)]      # 胸鳍的上下划动（弧度，抬起为正）
+LOB_FIN_LAG = 0.16       # 鳍尖随划动速度反向弯曲的程度
+LOB_FEATHER = [(0.0, 0.0), (7.6, 0.0)]    # 鳍面竖起的程度（0 摊平，1 竖起）
+LOB_FEATHER_ANG = 1.15   # 竖起时前缘上转的角度（弧度）
+for _s in LOB_SLAPS:
+    LOB_ROOT += [(_s - 1.0, 0.64), (_s - 0.6, 0.66), (_s - 0.25, 0.14), (_s, -0.22), (_s + 0.35, -0.3), (_s + 1.3, -0.06)]
+    LOB_TIP += [(_s - 1.5, -0.9), (_s - 0.7, -0.7), (_s - 0.35, 0.2), (_s - 0.15, 0.3), (_s, 0.0), (_s + 0.35, -0.5), (_s + 1.3, -0.8)]
+    LOB_FLUKE += [(_s - 1.4, -0.12), (_s - 0.65, -0.05), (_s - 0.3, 0.32), (_s, 0.36), (_s + 0.3, 0.12), (_s + 0.9, 0.0)]
+    LOB_FIN += [(_s - 0.95, -0.5), (_s - 0.65, -0.55), (_s - 0.1, 0.36), (_s + 0.25, 0.48), (_s + 1.2, 0.3)]
+    LOB_FEATHER += [(_s - 0.95, 0.0), (_s - 0.5, 0.9), (_s - 0.3, 1.0), (_s - 0.1, 0.9), (_s + 0.4, 0.15), (_s + 0.8, 0.0)]
+LOB_ROOT += [(21.0, -0.1), (22.5, 0.0), (25.0, 0.0)]
+LOB_TIP += [(21.0, -0.2), (22.5, 0.0), (25.0, 0.0)]
+LOB_FLUKE += [(25.0, 0.0)]
+LOB_FEATHER += [(25.0, 0.0)]
+LOB_FIN += [(20.5, -0.15), (22.0, -0.1), (25.0, -0.1)]
+
+
+def lob_dist(t):
+    """前进的距离（米）：游弋速度 → LOB_V → 游弋速度，对速度积分"""
+    h, n = 0.01, int(round(t / 0.01))
+    return sum(LOB_V + (TURN_V - LOB_V) * (1 - smoothstep(3.5, 8.0, x) + smoothstep(19.0, 24.0, x)) for x in ((k + 0.5) * h for k in range(n))) * h
+
+
+def lob_weights(n, e0, e1, e2, e3):
+    """一段脊柱的弯曲分配：e0–e1 渐入、e2–e3 渐出，总和为 1"""
+    k = [smoothstep(e0, e1, i / (n - 1)) * (1 - smoothstep(e2, e3, i / (n - 1))) for i in range(n)]
+    return [x / sum(k) for x in k]
+
+
+def lobtail(t, ctx):
+    """返回 (身体整体变换 4x4, {骨骼名: [(世界轴, 角度), ...]})"""
+    z, pitch = hermite(LOB_PATH, t)
+    y = lob_dist(LOB_SLAPS[1]) - lob_dist(t)                    # 沿 -Y 游，第二次拍击时在原点
+    body = (Matrix.Translation(Vector((0, y, z)))
+            @ Matrix.Rotation(math.radians(-pitch), 4, 'X')
+            @ Matrix.Translation(-ctx['com']))
+    spine = ctx['spine']
+    n = len(spine)
+    swim = (1 - smoothstep(2.5, 5.0, t)) + smoothstep(19.5, 22.0, t)      # 游动时才摆尾
+    wr, wt = lob_weights(n, 0.30, 0.44, 0.54, 0.66), lob_weights(n, 0.54, 0.64, 0.72, 0.82)
+    wf = lob_weights(n, 0.80, 0.84, 0.88, 0.94)
+    root, tip, fluke = hermite(LOB_ROOT, t), hermite(LOB_TIP, t), hermite(LOB_FLUKE, t)
+    phase = 2 * math.pi * 0.3 * t
+    rots = {}
+    for i, name in enumerate(spine):
+        w = i / (n - 1)
+        stroke = swim * 0.022 * TAIL_GAIN * smoothstep(0.3, 0.75, w) * math.sin(phase - 4.2 * w)
+        rots[name] = [(AX_X, ctx['straighten'][i] + stroke + root * wr[i] + tip * wt[i] + fluke * wf[i])]
+    # 胸鳍：和尾巴同频、反向划水
+    fin = hermite(LOB_FIN, t)
+    vel = (hermite(LOB_FIN, t + 0.05) - hermite(LOB_FIN, t - 0.05)) / 0.1
+    vel = 2.2 * math.tanh(vel / 2.2)
+    feather = LOB_FEATHER_ANG * hermite(LOB_FEATHER, t)
+    for s, sg in (('L', -1), ('R', 1)):                          # 左鳍（+X）绕 Y 转负角 = 抬起；绕鳍的长轴转负角 = 前缘朝上
+        rots[f'humerus_{s}'] = [(ctx['fin_dir'][s], sg * feather), (AX_Y, sg * fin)]
+        for name in ctx['fin_parts'][s]:
+            rots[name] = [(AX_Y, -sg * LOB_FIN_LAG * vel / 6)]
+    return body, rots
+
+
 ACTIONS = {
     'breach': (breach, BREACH_LEN),
     'turn': (turn, TURN_LEN),
     'roll': (roll, ROLL_LEN),
     'log': (log, LOG_LEN),
+    'lobtail': (lobtail, LOB_LEN),
 }
 
 

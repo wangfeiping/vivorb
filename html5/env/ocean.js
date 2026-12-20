@@ -57,6 +57,12 @@ const UW_SHALLOW = new THREE.Color(0x1a6e98);    // 水下近海面的雾色
 const UW_DEEP = new THREE.Color(0x03243a);       // 水下深处的雾色
 const PORT_DIST = 1.5;          // 半水半空：假想防水罩到镜头的距离（米），决定水线能出现的相机高度范围
 const PORT_WAVE = 0.12;         // 防水罩处水面起伏的最大幅度（米）
+// 防水罩处的水面高度：_buildComposite 着色器里 wave() 的 JS 版本
+const portWave = (x, z, t) => 0.050 * Math.sin((x * 0.83 + z * 0.31) * 1.1 + t * 1.30)
+  + 0.032 * Math.sin((x * -0.35 + z * 0.94) * 1.9 - t * 1.05 + 1.7)
+  + 0.018 * Math.sin((x * 0.62 - z * 0.78) * 3.7 + t * 2.10 + 0.4)
+  + 0.008 * Math.sin((x * 0.97 + z * 0.24) * 8.3 - t * 3.20 + 2.9)
+  + 0.004 * Math.sin((x * -0.71 + z * 0.70) * 17.0 + t * 4.70);
 // 白天（默认时刻）的颜色：其它时刻按 daylight.js 给出的比例换算
 const DAY_SUN = new THREE.Color(0xfff1de);       // 阳光（平行光）
 const WATER_SUN = new THREE.Color(0xfff4e6);     // 海面高光
@@ -782,6 +788,46 @@ export class OceanEnvironment {
     return lo < PORT_WAVE && hi > -PORT_WAVE;
   }
 
+  // 屏幕上的水线：从左到右 n 列，每列水面占画面的高度（0 = 这一列全在水上，1 = 全在水下）；画面里没有水线、镜头在水上时返回 null。
+  // 与 _buildComposite 着色器里的水线一致（改波浪公式时两边要一起改）
+  waterline(n = 33) {
+    if (!this.enabled) return null;
+    const c = this.camera, line = this._line ??= [];
+    line.length = n;
+    if (!this.split) return c.position.y < 0 ? line.fill(1) : null;
+    const v = this._v ??= new THREE.Vector3(), hh = PORT_DIST * Math.tan(THREE.MathUtils.degToRad(c.fov / 2)) / c.zoom, hw = hh * c.aspect;
+    const above = (x, y) => {
+      v.set(x * hw, y * hh, -PORT_DIST).applyMatrix4(c.matrixWorld);
+      return v.y - portWave(v.x, v.z, this.time) - this._breachWave(v.x, v.z);
+    };
+    for (let i = 0; i < n; i++) {
+      const x = i / (n - 1) * 2 - 1;
+      let lo = -1, hi = 1;
+      if (above(x, lo) >= 0) { line[i] = 0; continue; }
+      if (above(x, hi) <= 0) { line[i] = 1; continue; }
+      for (let k = 0; k < 10; k++) { const m = (lo + hi) / 2; if (above(x, m) < 0) lo = m; else hi = m; }
+      line[i] = (lo + hi) / 4 + 0.5;
+    }
+    return line;
+  }
+  // WAVE_GLSL 里 breachWave 的 JS 版本
+  _breachWave(x, z) {
+    let h = 0;
+    for (const s of this.waveSrc) {
+      const tau = this.time - s.z;
+      if (s.w === 0 || tau < 0 || tau > 16) continue;
+      const r = Math.hypot(x - s.x, z - s.y);
+      if (r > 60) continue;
+      const ring = (k) => {
+        const w = Math.sqrt(9.8 * k), R = 0.5 * w / k * tau;
+        return (r < R ? Math.exp(-(R - r) / (0.8 + 0.7 * tau)) : Math.exp(-((r - R) ** 2) / 1.2)) * Math.sin(k * r - w * tau);
+      };
+      h += s.w * (Math.exp(-r * r / 7) * Math.cos(4.2 * tau) * Math.exp(-1.3 * tau)
+        + (ring(0.7) + 0.55 * ring(1.9)) * THREE.MathUtils.smoothstep(tau, 0, 0.35) * Math.exp(-0.1 * tau) / Math.sqrt(1 + 0.25 * r));
+    }
+    return h;
+  }
+
   update(dt) {
     if (!this.enabled) return;
     this.time += dt;
@@ -980,9 +1026,9 @@ class Splash {
           gl_PointSize = aSize * uScale / max(-mv.z, 0.1);
           vAlpha = aAlpha; vSoft = aSoft;
           // 粒子画成整块方片、深度只有一个，挡不住时会从海面边缘露出来：
-          // 镜头在水下时不画水面以上的粒子，镜头在水上时不画水下的粒子（气泡）
+          // 镜头在水下时只画水下的气泡（水滴落到 -0.05 米消失，所以界线取 -0.06），镜头在水上时不画气泡
           float wy = (modelMatrix * vec4(position, 1.0)).y;
-          if ((cameraPosition.y < 0.0 && wy > 0.02) || (cameraPosition.y >= 0.0 && wy < -0.05)) gl_PointSize = 0.0;
+          if ((cameraPosition.y < 0.0 && wy > -0.06) || (cameraPosition.y >= 0.0 && wy < -0.05)) gl_PointSize = 0.0;
         }`,
       fragmentShader: /* glsl */`
         uniform vec3 uLight; varying float vAlpha; varying float vSoft;
