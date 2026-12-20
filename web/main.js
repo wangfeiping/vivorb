@@ -1,11 +1,10 @@
-// 上架后把 Google Play 的地址填在这里：主按钮会变成“在 Google Play 获取”，内测提示会隐藏
+// 上架后把 Google Play 的地址填在这里：主按钮会变成“在 Google Play 获取”
 const STORE_URL = '';
 
 const $$ = (s) => [...document.querySelectorAll(s)];
 const LANGS = { zh: 'zh-CN', en: 'en', ja: 'ja' };
 if (STORE_URL) {
   for (const a of $$('[data-store]')) { a.href = STORE_URL; a.dataset.i18n = 'hero.store'; a.textContent = '在 Google Play 获取'; }
-  for (const p of $$('[data-status]')) p.hidden = true;
 }
 
 // 每个要翻译的位置：读写文字、属性

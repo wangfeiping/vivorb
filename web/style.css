@@ -55,11 +55,11 @@ body:lang(ja) .hero-text p { word-break: auto-phrase; }
 .btn:hover { background: #ffffff26; }
 .btn.solid { background: #fff; border-color: #fff; color: var(--sea); }
 .btn.solid:hover { background: #d9eefb; }
-.status { margin-top: 14px; font-size: .9rem; color: #d3e8f6; }
 
 /* 玩法 */
 .features { padding-block: clamp(72px, 10vw, 128px); }
 .intro { display: grid; grid-template-columns: 2fr 1fr; gap: 24px 40px; align-items: center; }
+.intro + .intro { margin-top: 48px; }
 .intro img { width: 100%; border-radius: 14px; background: var(--sea); }
 .grid { display: grid; gap: 48px; margin-top: 48px; }
 .grid img { width: 100%; border-radius: 14px; aspect-ratio: 16 / 10; object-fit: cover; background: var(--sea); }
@@ -71,9 +71,8 @@ body:lang(ja) .hero-text p { word-break: auto-phrase; }
 .grid .wide h3 { grid-row: 2; font-size: 1.6rem; margin: 0; }
 .grid .wide p { grid-row: 3; }
 @media (min-width: 861px) {   /* 宽画面：文字在左，图片在右 */
-  .grid .flip { grid-template-columns: 1fr 2fr; }
-  .grid .flip > :is(h3, p) { grid-column: 1; }
-  .grid .flip > img { grid-column: 2; }
+  .intro.flip { grid-template-columns: 1fr 2fr; }
+  .intro.flip > img { order: 1; }
 }
 
 /* 创作 */
@@ -129,7 +128,6 @@ footer small { margin-left: auto; font-size: .875rem; }
   h1 { font-size: 1.75rem; }
   .actions { margin-top: 10px; }
   .btn { min-height: 44px; }
-  .status { margin-top: 6px; }
 }
 @media (max-aspect-ratio: 4/5) { .hero { background-image: url(assets/hero-tall.jpg); } }
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } * { transition: none !important; } }
