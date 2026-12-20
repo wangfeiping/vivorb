@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="zh-CN" translate="no">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<!-- 页面里写的是中文；英文、日文在 i18n.js，按 data-i18n 的键替换 -->
+<title data-i18n="title">生动星球 VivOrb：生命相伴，动而不息。</title>
+<meta name="description" data-i18n="description" content="从一片海进入虚拟的生命世界">
+<!-- 页面自带三种语言：不让浏览器自动翻译，否则选了日文会被译成别的语言 -->
+<meta name="google" content="notranslate">
+<meta name="theme-color" content="#00406f">
+<meta property="og:type" content="website">
+<meta property="og:title" content="生动星球 VivOrb">
+<meta property="og:image" content="assets/breach.jpg">
+<link rel="icon" href="assets/icon-32.png" sizes="32x32">
+<link rel="icon" href="assets/icon-192.png" sizes="192x192">
+<link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+<link rel="stylesheet" href="style.css">
+<script src="i18n.js" defer></script>
+<script src="main.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#features" data-i18n="skip">跳到正文</a>
+
+<header class="top" id="top">
+  <a class="brand" href="#hero"><img src="assets/icon-192.png" alt="" width="40" height="40"><span data-i18n="brand">生动星球</span></a>
+  <nav id="menu" aria-label="主导航" data-i18n-label="nav.label">
+    <a href="#features" data-i18n="nav.features">玩法</a>
+    <a href="#growth" data-i18n="nav.growth">成长</a>
+    <a href="#faq" data-i18n="nav.faq">常见问题</a>
+  </nav>
+  <div class="langs" role="group" aria-label="语言 / Language / 言語">
+    <button type="button" data-lang="zh" lang="zh-CN">中文</button>
+    <button type="button" data-lang="en" lang="en">EN</button>
+    <button type="button" data-lang="ja" lang="ja">日本語</button>
+  </div>
+  <button class="burger" type="button" aria-expanded="false" aria-controls="menu" aria-label="菜单" data-i18n-label="nav.menu"><i></i><i></i></button>
+</header>
+
+<main>
+<section class="hero" id="hero">
+  <!-- 循环动画由 tools/render.mjs 生成：支持 WebP 就播放；不支持，或系统设置了“减少动态效果”时显示静止画面 -->
+  <picture>
+    <source media="(prefers-reduced-motion: reduce) and (max-aspect-ratio: 4/5)" srcset="assets/hero-tall.jpg">
+    <source media="(prefers-reduced-motion: reduce)" srcset="assets/hero-wide.jpg">
+    <source media="(max-aspect-ratio: 4/5)" type="image/webp" srcset="assets/hero-tall.webp">
+    <source media="(max-aspect-ratio: 4/5)" srcset="assets/hero-tall.jpg">
+    <source type="image/webp" srcset="assets/hero-wide.webp">
+    <img src="assets/hero-wide.jpg" alt="从后方看座头鲸在波光下摆动尾鳍" data-i18n-alt="hero.alt">
+  </picture>
+  <div class="hero-text wrap">
+    <h1 data-i18n="hero.title">生命相伴，动而不息。</h1>
+    <div>
+      <p data-i18n="hero.lead">从一片海进入虚拟的生命世界</p>
+      <div class="actions">
+        <a class="btn solid" href="#features" data-store data-i18n="hero.cta">看看怎么玩</a>
+      </div>
+      <p class="status" data-status data-i18n="hero.status">安卓版内测中，即将登陆 Google Play</p>
+    </div>
+  </div>
+</section>
+
+<section class="features wrap" id="features">
+  <div class="intro">
+    <img src="assets/breach.jpg" width="960" height="600" loading="lazy" alt="">
+    <div>
+      <h2 data-i18n="features.title">探索，发现</h2>
+      <p class="lead" data-i18n="features.lead">这里的画面都是应用里的实时 3D 场景，没有后期制作。</p>
+    </div>
+  </div>
+  <div class="grid">
+    <article class="wide flip">
+      <img src="assets/tail.jpg" width="960" height="600" loading="lazy" alt="">
+      <h3 data-i18n="f.breach.t">互动，陪伴</h3>
+      <p data-i18n="f.breach.d">喂它沙丁鱼，摸摸它，听它唱歌，陪它从幼鲸长到成年。</p>
+    </article>
+    <article class="wide">
+      <!-- 支持 WebP 就播放动画；不支持，或系统设置了“减少动态效果”时显示截图 -->
+      <picture>
+        <source media="(prefers-reduced-motion: reduce)" srcset="assets/sardines.jpg">
+        <source type="image/webp" srcset="assets/sardines.webp">
+        <img src="assets/sardines.jpg" width="800" height="500" loading="lazy" alt="">
+      </picture>
+      <h3 data-i18n="f.feed.t">找到沙丁鱼群之后</h3>
+      <p data-i18n="f.feed.d">会解锁吸引鱼群功能。试着引来沙丁鱼群，看看会发生什么。</p>
+    </article>
+  </div>
+</section>
+
+<section class="create wrap" id="create">
+  <h2 data-i18n="create.title">创作，分享</h2>
+  <p class="lead" data-i18n="create.lead">从当前的镜头开始录成视频，存进相册，或者直接循环播放做壁纸，更省电。</p>
+</section>
+
+<section class="growth" id="growth">
+  <div class="wrap">
+    <div>
+      <h2 data-i18n="growth.title">观察虚拟生命的成长，了解真实世界中难以发现的细节瞬间</h2>
+      <p class="lead" data-i18n="growth.lead">吃得饱、心情好，就长得快。关掉应用的时候它也在过日子，下次打开会一次补上。</p>
+      <ol class="stages">
+        <li><b data-i18n="g.1.t">幼鲸</b><span data-i18n="g.1.d">体长约为成年的一半</span></li>
+        <li><b data-i18n="g.2.t">少年鲸</b><span data-i18n="g.2.d">最快约 1 天</span></li>
+        <li><b data-i18n="g.3.t">青年鲸</b><span data-i18n="g.3.d">最快约 3 天</span></li>
+        <li><b data-i18n="g.4.t">成年鲸</b><span data-i18n="g.4.d">最快约一周。但不用着急，慢慢的成长也不是坏事</span></li>
+      </ol>
+    </div>
+    <img src="assets/grow.jpg" width="960" height="600" loading="lazy" alt="">
+  </div>
+</section>
+
+<section class="faq" id="faq">
+  <div class="wrap">
+    <h2 data-i18n="faq.title">常见问题</h2>
+    <div>
+      <details><summary data-i18n="q.2">支持哪些手机和语言？</summary><p data-i18n="a.2">目前只有安卓版，iPhone 版还在计划中。应用界面现在是简体中文。</p></details>
+      <details><summary data-i18n="q.3">几天不打开，鲸鱼会怎么样？</summary><p data-i18n="a.3">它会饿，心情也会变差，长得慢一些。回来喂几群鱼、摸摸它，就会慢慢恢复。</p></details>
+      <details><summary data-i18n="q.4">动态壁纸费电吗？</summary><p data-i18n="a.4">看不见壁纸时画面会暂停，省电模式下会降低帧率。想更省电，可以改成循环播放录好的视频。</p></details>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <a class="brand" href="#hero"><img src="assets/icon-192.png" alt="" width="40" height="40"><span data-i18n="brand">生动星球</span></a>
+    <p data-i18n="foot.line">虚拟世界，生命相伴，动而不息。</p>
+    <small>© 2026 VivOrb · vivorb.xyz</small>
+  </div>
+</footer>
+</body>
+</html>
