@@ -222,10 +222,10 @@ ROLL_SCULL_F = 0.35      # 划水频率（赫兹）
 # 坐标是 glTF 的（X 朝鲸鱼的左边、Y 朝上、Z 朝头；左鳍，右鳍 X 取反）
 ROLL_SCULL_UP = (0.9, 0.15, 0.05)        # 推水开始：朝外伸出、略朝前
 ROLL_SCULL_DOWN = (0.15, -0.45, -0.88)   # 推水结束：贴着身体朝后、朝下（两者相差约 90°）
-ROLL_SCULL_FEATHER_W = 0.55              # 侧过来 feather = smootherstep((cos − m + W) / 2W)，推水时 0、收回时 1
-ROLL_SCULL_FEATHER_LAG = 0.4             # m = −(LAG × (1 + sin) + LEAD × (1 − sin)) / 2：开始推水时推迟一点
-ROLL_SCULL_FEATHER_LEAD = 0.6            # 推水快结束时提前一点
-ROLL_SCULL_LOOP = 0.3                    # 鳍尖走扁椭圆、折返不停顿：d 朝上沿一侧（mg × A）偏 LOOP × cos(scull)：收回时抬起、推水时压低
+ROLL_SCULL_FEATHER_W = 0.8               # 侧过来 feather = smootherstep((cos − m + W) / 2W)，推水时 0、收回时 1
+ROLL_SCULL_FEATHER_LAG = 0.2             # m = −(LAG × (1 + sin) + LEAD × (1 − sin)) / 2：开始推水时推迟一点
+ROLL_SCULL_FEATHER_LEAD = 0.2            # 推水快结束时提前一点
+ROLL_SCULL_LOOP = 0.45                   # 鳍尖走扁椭圆、折返不停顿：d 朝上沿一侧（mg × A）偏 LOOP × cos(scull)：收回时抬起、推水时压低
 ROLL_SCULL_TWIST = 0.8                   # 推水时鳍面绕长轴扭向后上方（增加向后推水的面积）：白色从正对运动方向转向 BACK 垂直于 d 的部分，
 ROLL_SCULL_TWIST_IN = 0.5                # 转过夹角的 TWIST × smoothstep(0, TWIST_IN, p)：推水开始时不扭，前半程逐渐扭到位
 ROLL_SCULL_BACK = (0.0, 0.5, -1.0)       # 向后、略朝上（glTF 坐标，左右相同）

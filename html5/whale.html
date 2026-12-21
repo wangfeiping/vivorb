@@ -512,13 +512,14 @@ const ROLL = { T: 12, SPIN: [0.12, 0.92], FOLD: 0.15, STROKE: 0.4,
   SCULL_DOWN: new THREE.Vector3(0.15, -0.45, -0.88).normalize(),     // 推水结束：贴着身体朝后、朝下（像手腕弯下去、手指朝后）；两者相差约 90°
   // 侧过来的程度 feather = smootherstep((cos(scull) − m + W) / 2W)，推水时为 0，收回时为 1
   //   （m = −(LAG × (1 + sin) + LEAD × (1 − sin)) / 2：开始推水时推迟一点，推水快结束时提前一点）
-  SCULL_FEATHER_W: 0.55, SCULL_FEATHER_LAG: 0.4, SCULL_FEATHER_LEAD: 0.6,
+  // 侧过来、转回来都在折返点附近慢慢完成（W 大、LAG / LEAD 小），填补摆动慢下来的那一段，不会先停一下再猛地一翻
+  SCULL_FEATHER_W: 0.8, SCULL_FEATHER_LAG: 0.2, SCULL_FEATHER_LEAD: 0.2,
   // 推水时鳍面绕长轴扭向后上方，增加向后推水的面积：白色一面从正对运动方向（wP）绕 d 转向 SCULL_BACK（向后、略朝上，
   // 取垂直于 d 的部分），转过两者夹角的 SCULL_TWIST × smooth(p, 0, TWIST_IN)——推水开始时不扭，前半程逐渐扭到位。
   // 收回时随 feather 转到 wR，扭转自然消失
   // 鳍尖走一个扁椭圆，推水和收回之间不停顿：d 再朝上沿一侧（sg × A）偏 SCULL_LOOP × cos(scull)（弧度）——收回时侧着微微抬起、
   // 推水时微微压低；折返点（cos = 0）摆动的速度为 0，但这时偏移变化得最快，鳍一直在动
-  SCULL_LOOP: 0.3,
+  SCULL_LOOP: 0.45,
   SCULL_TWIST: 0.8, SCULL_TWIST_IN: 0.5, SCULL_BACK: new THREE.Vector3(0, 0.5, -1).normalize(),
   // 上沿领先：上沿一侧（尺骨、第 V 指，第 IV 指一半）绕摆动轴额外弯 SCULL_EDGE × f(2p − 1)（弧度，f(−1) = −1、f(1) = SCULL_EDGE_END，
   // 二次式、处处光滑）：推水开始时上沿弯向起点那边，结束时弯向终点那边，所以推水时上沿比下沿走得更远、更快；
