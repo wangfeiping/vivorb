@@ -15,9 +15,10 @@
 <link rel="icon" href="assets/icon-32.png" sizes="32x32">
 <link rel="icon" href="assets/icon-192.png" sizes="192x192">
 <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
-<link rel="stylesheet" href="style.css">
-<script src="i18n.js" defer></script>
-<script src="main.js" defer></script>
+<!-- ?v= 是版本：改了这三个文件就换成当天的日期，否则浏览器（尤其 iPhone 的 Safari）可能一直用缓存里的旧文件 -->
+<link rel="stylesheet" href="style.css?v=20261221">
+<script src="i18n.js?v=20261221" defer></script>
+<script src="main.js?v=20261221" defer></script>
 </head>
 <body>
 <a class="skip" href="#features" data-i18n="skip">跳到正文</a>
@@ -39,13 +40,14 @@
 
 <main>
 <section class="hero" id="hero">
-  <!-- 循环动画由 tools/render.mjs 生成：支持 WebP 就播放；不支持，或系统设置了“减少动态效果”时显示静止画面 -->
+  <!-- 循环动画由 tools/render.mjs 生成。先显示静止画面，WebP 整个下载完再换上（data-anim，见 main.js）；
+       不支持 WebP，或系统设置了“减少动态效果”时只显示静止画面 -->
   <picture>
     <source media="(prefers-reduced-motion: reduce) and (max-aspect-ratio: 4/5)" srcset="assets/hero-tall.jpg">
     <source media="(prefers-reduced-motion: reduce)" srcset="assets/hero-wide.jpg">
-    <source media="(max-aspect-ratio: 4/5)" type="image/webp" srcset="assets/hero-tall.webp">
+    <source media="(max-aspect-ratio: 4/5)" type="image/webp" data-anim="assets/hero-tall.webp">
     <source media="(max-aspect-ratio: 4/5)" srcset="assets/hero-tall.jpg">
-    <source type="image/webp" srcset="assets/hero-wide.webp">
+    <source type="image/webp" data-anim="assets/hero-wide.webp">
     <img src="assets/hero-wide.jpg" alt="从后方看座头鲸在波光下摆动尾鳍" data-i18n-alt="hero.alt">
   </picture>
   <div class="hero-text wrap">
@@ -76,10 +78,10 @@
   </div>
   <div class="grid">
     <article class="wide">
-      <!-- 支持 WebP 就播放动画；不支持，或系统设置了“减少动态效果”时显示截图 -->
+      <!-- 先显示截图，动画下载完再换上（见 main.js）；不支持 WebP，或系统设置了“减少动态效果”时只显示截图 -->
       <picture>
         <source media="(prefers-reduced-motion: reduce)" srcset="assets/sardines.jpg">
-        <source type="image/webp" srcset="assets/sardines.webp">
+        <source type="image/webp" data-anim="assets/sardines.webp">
         <img src="assets/sardines.jpg" width="800" height="500" loading="lazy" alt="">
       </picture>
       <h3 data-i18n="f.feed.t">找到沙丁鱼群之后</h3>
@@ -94,8 +96,18 @@
 </section>
 
 <section class="growth" id="growth">
+  <!-- 背景：仰视水面，鲸鱼从下方向上方翻身游过（循环动画由 tools/render.mjs 生成，和首屏一样按屏幕比例选宽 / 竖两种；
+       不支持 WebP，或系统设置了“减少动态效果”时显示静止画面） -->
+  <picture>
+    <source media="(prefers-reduced-motion: reduce) and (max-aspect-ratio: 4/5)" srcset="assets/roll-tall.jpg">
+    <source media="(prefers-reduced-motion: reduce)" srcset="assets/roll-wide.jpg">
+    <source media="(max-aspect-ratio: 4/5)" type="image/webp" data-anim="assets/roll-tall.webp">
+    <source media="(max-aspect-ratio: 4/5)" srcset="assets/roll-tall.jpg">
+    <source type="image/webp" data-anim="assets/roll-wide.webp">
+    <img src="assets/roll-wide.jpg" loading="lazy" alt="">
+  </picture>
   <div class="wrap">
-    <div>
+    <div class="growth-text">
       <h2 data-i18n="growth.title">观察虚拟生命的成长，了解真实世界中难以发现的细节瞬间</h2>
       <p class="lead" data-i18n="growth.lead">吃得饱、心情好，就长得快。关掉应用的时候它也在过日子，下次打开会一次补上。</p>
       <ol class="stages">
@@ -106,12 +118,6 @@
       </ol>
       <p class="lead slow" data-i18n="growth.slow">但不用着急，慢慢的成长也不是坏事。</p>
     </div>
-    <!-- 仰视水面，鲸鱼从下方向上方翻身游过：支持 WebP 就播放动画；不支持，或系统设置了“减少动态效果”时显示截图 -->
-    <picture>
-      <source media="(prefers-reduced-motion: reduce)" srcset="assets/roll.jpg">
-      <source type="image/webp" srcset="assets/roll.webp">
-      <img src="assets/roll.jpg" width="640" height="800" loading="lazy" alt="">
-    </picture>
   </div>
 </section>
 

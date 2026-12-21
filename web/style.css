@@ -79,10 +79,14 @@ body:lang(ja) .hero-text p { word-break: auto-phrase; }
 .create { padding-bottom: clamp(72px, 10vw, 128px); }
 
 /* 成长 */
-.growth { background: var(--sea); color: #fff; padding-block: clamp(64px, 9vw, 112px); }
-.growth .wrap { display: grid; grid-template-columns: 1fr 1fr; gap: 56px; align-items: center; }
-.growth .lead { color: #cfe5f4; }
-.growth img { border-radius: 14px; width: 100%; height: auto; background: var(--sea) url(assets/roll.jpg) center / cover; }   /* 动画加载好以前先显示截图 */
+/* 和首屏一样，动画铺满整节作为文字的背景：宽屏文字在左侧（鲸鱼在右侧游过），竖屏文字在下半部（深水上）。
+   文字下面的压暗直接画进画面（见 tools/shots.mjs），动画加载好以前先显示截图 */
+.growth { position: relative; overflow: hidden; color: #fff; min-height: 100vh; min-height: 100svh; display: flex; align-items: center;
+  padding-block: clamp(64px, 9vw, 112px); background: var(--sea) url(assets/roll-wide.jpg) 70% center / cover; }
+.growth picture img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 70% center; }
+.growth .wrap { position: relative; z-index: 1; }
+.growth-text { max-width: 31rem; text-shadow: 0 0 10px #002c4f99; }
+.growth .lead { color: #dcecf7; }
 .stages { list-style: none; padding: 0; margin-top: 32px; }
 .stages li { position: relative; padding: 0 0 22px 34px; display: flex; flex-wrap: wrap; gap: 0 14px; }
 .stages li::before { content: ""; position: absolute; left: 0; top: 7px; width: 16px; height: 16px; border-radius: 50%; background: #39cf2c; }
@@ -116,9 +120,6 @@ footer small { margin-left: auto; font-size: .875rem; }
   .open nav { display: flex; }
   nav a { padding: 12px 0; }
   .intro, .growth .wrap, .faq .wrap, .grid .wide { grid-template-columns: 1fr; }
-  .growth { padding-bottom: 0; }
-  .growth picture { margin-inline: calc(-1 * var(--left)) calc(-1 * var(--right)); }   /* 单栏时动画通栏，左右、下边都不留边 */
-  .growth picture img { border-radius: 0; }
   .hero-text { gap: 14px; }
   .grid .wide { display: block; }
   .grid .wide h3 { margin-top: 18px; }
@@ -133,5 +134,11 @@ footer small { margin-left: auto; font-size: .875rem; }
   .actions { margin-top: 10px; }
   .btn { min-height: 44px; }
 }
-@media (max-aspect-ratio: 4/5) { .hero { background-image: url(assets/hero-tall.jpg); } }
+@media (max-aspect-ratio: 4/5) {
+  .hero { background-image: url(assets/hero-tall.jpg); }
+  /* 竖屏：上面留出一段给鲸鱼翻身，文字压在下半部，鲸鱼翻身时从文字后面经过 */
+  .growth { min-height: 0; align-items: flex-end; padding-top: 45svh; padding-bottom: 48px; background-image: url(assets/roll-tall.jpg); background-position: center top; }
+  .growth-text { text-shadow: 0 0 6px #002c4f, 0 0 12px #002c4f; }
+  .growth picture img { object-position: center top; }
+}
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } * { transition: none !important; } }

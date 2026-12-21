@@ -46,3 +46,26 @@ const openMenu = (on) => { top_.classList.toggle('open', on); burger.setAttribut
 burger.addEventListener('click', () => openMenu(!top_.classList.contains('open')));
 document.getElementById('menu').addEventListener('click', (e) => { if (e.target.closest('a')) openMenu(false); });
 addEventListener('keydown', (e) => { if (e.key === 'Escape' && top_.classList.contains('open')) { openMenu(false); burger.focus(); } });
+
+// 循环动画：先显示静止画面，WebP 整个下载完再换上（边下边播在慢网下会一卡一卡的）。
+// 动画的地址写在 <source data-anim>：浏览器一开始只认得静止画面；快滚到时只下载这块屏幕会用到的那一种（按 media 选第一个），
+// 下载完再填进 srcset，浏览器从缓存里直接换上。系统设置了“减少动态效果”时不下载；不支持 WebP 时下载失败，照旧是静止画面
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
+function playWhenLoaded(pic) {
+  if (reduceMotion.matches) return;
+  const src = [...pic.querySelectorAll('source[data-anim]')].find((s) => !s.media || matchMedia(s.media).matches);
+  if (!src || src.srcset || src.dataset.loading) return;
+  src.dataset.loading = '';
+  const im = new Image();
+  im.onload = () => { src.srcset = src.dataset.anim; };
+  im.src = src.dataset.anim;
+}
+const animPics = $$('picture').filter((p) => p.querySelector('source[data-anim]'));
+const nearView = new IntersectionObserver((entries) => {
+  for (const e of entries) if (e.isIntersecting) { const p = e.target.closest('picture'); p.dataset.near = ''; playWhenLoaded(p); nearView.unobserve(e.target); }
+}, { rootMargin: '100% 0px' });
+for (const p of animPics) {
+  nearView.observe(p.querySelector('img'));
+  // 转屏等换了比例时，下载另一种
+  for (const s of p.querySelectorAll('source[data-anim][media]')) matchMedia(s.media).addEventListener('change', () => { if ('near' in p.dataset) playWhenLoaded(p); });
+}
