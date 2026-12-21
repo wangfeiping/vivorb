@@ -152,7 +152,9 @@
     const head = [], view = document.getElementById('view');
     for (let n = 0; n < N + K; n++) {
       if (shot.fixed) { place(start); now = start * 1000 - step0 * 1000; step(step0); } else go(start + n * dt);
-      ctx.globalAlpha = 1; ctx.drawImage(view, 0, 0, shot.w, shot.h);
+      ctx.globalAlpha = 1; ctx.save();
+      if (shot.turn) { ctx.translate(shot.w, shot.h); ctx.rotate(Math.PI); }   // 画面转 180°（仰视时远处的海面放到上边）
+      ctx.drawImage(view, 0, 0, shot.w, shot.h); ctx.restore();
       if (n < K) { head.push(await createImageBitmap(cv)); continue; }
       if (n >= N) { ctx.globalAlpha = (n - N + 1) / (K + 1); ctx.drawImage(head[n - N], 0, 0); }
       if (shot.shade) shade();

@@ -136,8 +136,8 @@ footer small { margin-left: auto; font-size: .875rem; }
 }
 @media (max-aspect-ratio: 4/5) {
   .hero { background-image: url(assets/hero-tall.jpg); }
-  /* 竖屏：上面留出一段给鲸鱼翻身，文字压在下半部，鲸鱼翻身时从文字后面经过 */
-  .growth { min-height: 0; align-items: flex-end; padding-top: 45svh; padding-bottom: 48px; background-image: url(assets/roll-tall.jpg); background-position: center top; }
+  /* 竖屏：上下边距相同，文字铺满整节，鲸鱼翻身时从文字后面经过 */
+  .growth { min-height: 0; align-items: flex-end; padding-block: 48px; background-image: url(assets/roll-tall.jpg); background-position: center top; }
   .growth-text { text-shadow: 0 0 6px #002c4f, 0 0 12px #002c4f; }
   .growth picture img { object-position: center top; }
 }

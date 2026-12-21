@@ -1,6 +1,6 @@
 // 每个画面的镜头。位置都相对鲸鱼：side = 鲸鱼右侧多少米，ahead = 前方，up = 上方；look 是注视点，同样的坐标。
 // hour：当地太阳时（null = 默认下午）；lamp：明亮的水下灯光；at：周期时间（秒，0 = 跃身开始），不写则自动找一段平稳的直游。
-// loop：循环动画，一个循环是 beats 次摆尾；delay = 帧间隔（1/100 秒），fade = 首尾交叠的帧数，poster = 动画从第几秒开始播放（截图也取这一帧）。
+// turn：画面转 180°。loop：循环动画，一个循环是 beats 次摆尾；delay = 帧间隔（1/100 秒），fade = 首尾交叠的帧数，poster = 动画从第几秒开始播放（截图也取这一帧）。
 // shade：把首屏文字下面压暗，直接画进画面（down 从上到下，right 从左到右：[位置, 颜色, 不透明度]）。
 // 不在网页上盖半透明层：iPhone 的整页截图会把它变成实色，盖住动画
 const top = '0, 40, 74', low = '0, 44, 79';
@@ -17,17 +17,17 @@ export const SHOTS = {
   dusk: { w: 960, h: 600, lamp: false, hour: 18.6, at: 3.6, fixed: { eye: [27, 2.2, 8], look: [0, 4.2, 3] } },
   grow: { w: 960, h: 600, lamp: true, hour: null, depth: -4.5, eye: { side: 7, ahead: 13, up: -1.5 }, look: { side: 0, ahead: 1.5, up: 0.2 } },
   tail: { w: 960, h: 600, lamp: true, hour: null, depth: -4.5, eye: { side: 7, ahead: -14, up: -2.5 }, look: { side: 0, ahead: -3.2, up: 0 } },
-  // 翻身：成长一节的背景。从下方仰视水面，鲸鱼迎着镜头从画面下边缘进来、翻着身从上边缘游出去。镜头固定不动：eye、look 都相对
-  // 翻身开始后 mid 秒（身体翻转的中点，正好腹部朝上）鲸鱼的位置，方向按这段航线（ahead = 前进方向）——镜头在鲸鱼下方，几乎朝正上方，
-  // 只向它游来的方向偏约 10°：画面下边缘不能斜到远处的深水，否则鲸鱼是从远处的暗处慢慢显现，而不是从下边缘游进来。
-  // 鲸鱼尽量大，不必拍全身：宽屏把镜头挪近（视角不收窄，右侧要斜看到水波），竖屏本来看不到水波，直接收窄视角。
-  // poster 对准 mid（腹部朝上的那一刻）。
+  // 翻身：成长一节的背景。从下方仰视，鲸鱼从画面下边缘游进来、翻着身游向上方的海面。镜头固定不动：eye、look 都相对
+  // 翻身开始后 mid 秒（身体翻转的中点，正好腹部朝上）鲸鱼的位置，方向按这段航线（ahead = 前进方向）——镜头在鲸鱼后下方，
+  // 朝它游去的方向仰起约 53°～56°，turn 把画面转 180°：远处的海面（水波的光影，约占上半幅）在上边，头顶明亮的水在下边。
+  // 竖屏的视角收窄，水波才能占到一半。鲸鱼从下边缘进来（离镜头近、很大），向上游进水波里，从上边缘出去（翻身时会往下潜，
+  // 不会在远处慢慢消失）。宽屏的文字在左侧，鲸鱼在右侧（side）；竖屏的文字压在下半部明亮的水上。poster 对准 mid（腹部朝上的那一刻）。
   // from、seconds：从翻身开始后几秒起录、录多长；开头和结尾（加上交叠的 fade 帧，约 1 秒）画面里都必须没有鲸鱼，
-  // 首尾交叠时只有海水渐变，循环才没有接缝。改了镜头要重新量鲸鱼进出画面的时刻（现在：宽屏约 1.7～14 秒，竖屏约 0.2～15.2 秒）
-  'roll-wide': { w: 1120, h: 630, lamp: false, hour: null, fov: 60, roll: { mid: 6.2, from: 0.5, seconds: 14.3 }, shade: shadeRollWide,
-    eye: { side: 3.5, ahead: 4, up: -7 }, look: { side: 3.5, ahead: 3.05, up: -1.6 }, loop: { delay: 12, fade: 8, quality: 40, poster: 5.7 } },
-  'roll-tall': { w: 720, h: 1440, lamp: false, hour: null, fov: 40, roll: { mid: 6.2, from: -1, seconds: 16.4 }, shade: shadeRollTall,
-    eye: { side: 0, ahead: 4, up: -14 }, look: { side: 0, ahead: 2.4, up: -4.7 }, loop: { delay: 12, fade: 8, quality: 40, poster: 7.2 } },
+  // 首尾交叠时只有海水渐变，循环才没有接缝。改了镜头要重新量鲸鱼进出画面的时刻（现在：宽屏约 1.4～12.5 秒，竖屏约 1.05～12.7 秒）
+  'roll-wide': { w: 1120, h: 630, lamp: false, hour: null, fov: 60, turn: true, roll: { mid: 6.2, from: 0.2, seconds: 12.4 }, shade: shadeRollWide,
+    eye: { side: 2.5, ahead: -4, up: -5 }, look: { side: 2.5, ahead: 0.5, up: 1.4 }, loop: { delay: 12, fade: 8, quality: 40, poster: 6 } },
+  'roll-tall': { w: 720, h: 1440, lamp: false, hour: null, fov: 40, turn: true, roll: { mid: 6.2, from: 0, seconds: 12.8 }, shade: shadeRollTall,
+    eye: { side: 0, ahead: -6, up: -7 }, look: { side: 0, ahead: 0, up: 1 }, loop: { delay: 12, fade: 8, quality: 40, poster: 6.2 } },
   // 捕食：放一群沙丁鱼，鲸鱼张着嘴冲进鱼群时
   feed: { w: 960, h: 600, lamp: true, hour: null, depth: -4.5, hunt: true },
   // 鱼群里面，从侧面看，鱼都向右游。eye、look 相对鱼群中心：side = 远离镜头一侧，ahead = 鱼头方向（画面右边）；
