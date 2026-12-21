@@ -82,7 +82,7 @@ body:lang(ja) .hero-text p { word-break: auto-phrase; }
 .growth { background: var(--sea); color: #fff; padding-block: clamp(64px, 9vw, 112px); }
 .growth .wrap { display: grid; grid-template-columns: 1fr 1fr; gap: 56px; align-items: center; }
 .growth .lead { color: #cfe5f4; }
-.growth img { border-radius: 14px; width: 100%; }
+.growth img { border-radius: 14px; width: 100%; height: auto; background: var(--sea) url(assets/roll.jpg) center / cover; }   /* 动画加载好以前先显示截图 */
 .stages { list-style: none; padding: 0; margin-top: 32px; }
 .stages li { position: relative; padding: 0 0 22px 34px; display: flex; flex-wrap: wrap; gap: 0 14px; }
 .stages li::before { content: ""; position: absolute; left: 0; top: 7px; width: 16px; height: 16px; border-radius: 50%; background: #39cf2c; }
@@ -116,6 +116,9 @@ footer small { margin-left: auto; font-size: .875rem; }
   .open nav { display: flex; }
   nav a { padding: 12px 0; }
   .intro, .growth .wrap, .faq .wrap, .grid .wide { grid-template-columns: 1fr; }
+  .growth { padding-bottom: 0; }
+  .growth picture { margin-inline: calc(-1 * var(--left)) calc(-1 * var(--right)); }   /* 单栏时动画通栏，左右、下边都不留边 */
+  .growth picture img { border-radius: 0; }
   .hero-text { gap: 14px; }
   .grid .wide { display: block; }
   .grid .wide h3 { margin-top: 18px; }

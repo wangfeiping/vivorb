@@ -6,7 +6,7 @@
 // 需要 google-chrome（或用 CHROME 指定）和 ffmpeg。镜头和画面的设置在 capture.js。
 import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -59,6 +59,12 @@ async function render(name) {
     const info = await finished;
     const ff = (...a) => { const r = spawnSync('ffmpeg', ['-v', 'error', '-y', ...a], { stdio: 'inherit' }); if (r.status) throw new Error('ffmpeg 出错'); };
     const first = path.join(tmp, '0000.png');
+    if (shot.loop?.poster && !still) {
+      // 动画从第 poster 秒那一帧开始播放（循环本身不变，只是转一圈）：截图、动画的第一帧是同一张
+      const frames = readdirSync(tmp).filter((f) => /^\d{4}\.png$/.test(f)).sort(), p = Math.round(shot.loop.poster * 100 / shot.loop.delay);
+      frames.forEach((f) => renameSync(path.join(tmp, f), path.join(tmp, `r${f}`)));
+      frames.forEach((f, i) => renameSync(path.join(tmp, `r${f}`), path.join(tmp, `${String((i - p + frames.length) % frames.length).padStart(4, '0')}.png`)));
+    }
     if (still) ff('-i', first, path.join(out, `${name}.png`));
     else if (shot.loop) {
       // 帧间隔以 1/100 秒为单位

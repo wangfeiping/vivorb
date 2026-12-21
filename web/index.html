@@ -106,7 +106,12 @@
       </ol>
       <p class="lead slow" data-i18n="growth.slow">但不用着急，慢慢的成长也不是坏事。</p>
     </div>
-    <img src="assets/grow.jpg" width="960" height="600" alt="">
+    <!-- 仰视水面，鲸鱼从下方向上方翻身游过：支持 WebP 就播放动画；不支持，或系统设置了“减少动态效果”时显示截图 -->
+    <picture>
+      <source media="(prefers-reduced-motion: reduce)" srcset="assets/roll.jpg">
+      <source type="image/webp" srcset="assets/roll.webp">
+      <img src="assets/roll.jpg" width="640" height="800" loading="lazy" alt="">
+    </picture>
   </div>
 </section>
 

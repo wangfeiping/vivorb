@@ -83,6 +83,16 @@
     if (shot.at !== undefined) { start = Math.ceil(base / 600) * 600 + shot.at; while (w.sleepAt(0, (now = start * 1000))) start += 600; T = 1;
       const d = new Date(start * 1000); w.setBreachTime(d.getHours() * 60 + d.getMinutes()); }   // 用跃得最高的那一种
     else if (shot.school) { start = base; T = shot.loop.seconds; }
+    else if (shot.roll) {                                                // 找下一次翻身（避开睡眠的那次）
+      let a;
+      for (let n = Math.floor(base / 600); !a; n++) a = w.actionsOf(n).find((q) => q.kind === 'roll' && q.t0 > base + 60);
+      start = a.t0 + shot.roll.from; T = shot.roll.seconds;
+      const P0 = state(a.t0 + 1.5), P1 = state(a.t0 + 10.5), f = new w.THREE.Vector3(P1.x - P0.x, 0, P1.z - P0.z).normalize(), side = new w.THREE.Vector3(-f.z, 0, f.x);
+      const at = (P, o) => new w.THREE.Vector3(P.x, P.y + o.up, P.z).addScaledVector(f, o.ahead).addScaledVector(side, o.side);
+      const M = state(a.t0 + shot.roll.mid);
+      shot.fixedV = { eye: at(M, shot.eye), look: at(M, shot.look) };
+      if (shot.fov) { camera.fov = shot.fov; camera.updateProjectionMatrix(); }
+    }
     else {
       let best = Infinity;
       for (let t = base; t < base + 7200; t += 0.5) {
@@ -101,6 +111,7 @@
     // 镜头跟着鲸鱼匀速走（不跟身体的起伏）
     const place = (t) => {
       if (shot.fixed) { camera.position.set(...shot.fixed.eye); controls.target.set(...shot.fixed.look); return; }
+      if (shot.fixedV) { camera.position.copy(shot.fixedV.eye); controls.target.copy(shot.fixedV.look); return; }
       if (shot.school) { shot.school.place(t); return; }
       const s = state(t), k = (t - start) / T, yaw = A.yaw + Math.atan2(Math.sin(B.yaw - A.yaw), Math.cos(B.yaw - A.yaw)) * k, y = A.y + (B.y - A.y) * k;
       const set = (v, o) => v.set(s.x + Math.sin(yaw) * o.ahead - Math.cos(yaw) * o.side, y + o.up, s.z + Math.cos(yaw) * o.ahead + Math.sin(yaw) * o.side);
