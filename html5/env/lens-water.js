@@ -393,8 +393,8 @@ export class LensWater {
             vec3 fogged = mix(b, avg * 1.1 + 0.07, 0.5) * (0.95 + grain);
             col = mix(col, fogged, min(1.0, m * 1.6) * 0.95);
           }
-          // 水滴在画面上投下的淡影
-          col *= 1.0 - 0.22 * smoothstep(0.3, 0.8, texture2D(tWater, vUv + vec2(0.0, 0.004)).a);
+          // 水是从镜头外面溅上来的，挂在镜头的外侧：我们隔着镜头看到的是水滴贴着玻璃的那一面，光从景物那边透过来。
+          // 所以水滴不在画面上投影，也没有朝向观看者的高光，只有透过来的倒像和边缘一圈暗边
           vec4 w = texture2D(tWater, vUv);
           float e = max(fwidth(w.a), 0.04), inside = smoothstep(0.5 - e, 0.5 + e, w.a);
           if (inside > 0.0) {
@@ -402,10 +402,7 @@ export class LensWater {
             // 水滴像一个小凸透镜：看到的是周围景物缩小、倒过来的像
             vec3 drop = textureLod(tScene, vUv - n * 0.17 * asp, 1.0).rgb;
             float edge = dot(n, n);
-            drop *= 1.08 - 0.5 * smoothstep(0.45, 1.0, edge) * (0.65 + 0.35 * n.y);   // 边缘发暗，上缘更暗
-            drop += drop * 0.35 * smoothstep(0.3, 0.9, -n.y) * (1.0 - smoothstep(0.75, 1.0, edge));
-            float spec = smoothstep(0.17, 0.05, length(n - vec2(-0.32, 0.42)));
-            drop = mix(drop, vec3(1.0), spec * 0.65 * smoothstep(0.1, 0.5, dot(drop, vec3(0.333)) + 0.1));
+            drop *= 1.04 - 0.55 * smoothstep(0.5, 1.0, edge);  // 边缘的光在水里全反射，透不过来：一圈暗边，四周一样
             col = mix(col, drop, inside);
           }
           gl_FragColor = vec4(col, 1.0);
