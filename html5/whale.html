@@ -513,6 +513,18 @@ const ROLL = { T: 12, SPIN: [0.12, 0.92], FOLD: 0.15, STROKE: 0.4,
   // 侧过来的程度 feather = smootherstep((cos(scull) − m + W) / 2W)，推水时为 0，收回时为 1
   //   （m = −(LAG × (1 + sin) + LEAD × (1 − sin)) / 2：开始推水时推迟一点，推水快结束时提前一点）
   SCULL_FEATHER_W: 0.55, SCULL_FEATHER_LAG: 0.4, SCULL_FEATHER_LEAD: 0.6,
+  // 推水时鳍面绕长轴扭向后上方，增加向后推水的面积：白色一面从正对运动方向（wP）绕 d 转向 SCULL_BACK（向后、略朝上，
+  // 取垂直于 d 的部分），转过两者夹角的 SCULL_TWIST × smooth(p, 0, TWIST_IN)——推水开始时不扭，前半程逐渐扭到位。
+  // 收回时随 feather 转到 wR，扭转自然消失
+  // 鳍尖走一个扁椭圆，推水和收回之间不停顿：d 再朝上沿一侧（sg × A）偏 SCULL_LOOP × cos(scull)（弧度）——收回时侧着微微抬起、
+  // 推水时微微压低；折返点（cos = 0）摆动的速度为 0，但这时偏移变化得最快，鳍一直在动
+  SCULL_LOOP: 0.3,
+  SCULL_TWIST: 0.8, SCULL_TWIST_IN: 0.5, SCULL_BACK: new THREE.Vector3(0, 0.5, -1).normalize(),
+  // 上沿领先：上沿一侧（尺骨、第 V 指，第 IV 指一半）绕摆动轴额外弯 SCULL_EDGE × f(2p − 1)（弧度，f(−1) = −1、f(1) = SCULL_EDGE_END，
+  // 二次式、处处光滑）：推水开始时上沿弯向起点那边，结束时弯向终点那边，所以推水时上沿比下沿走得更远、更快；
+  // 终点贴着身体，弯得少一些。下沿、白色一面的朝向都不受影响
+  SCULL_EDGE: 0.5, SCULL_EDGE_END: 0.3,
+  SCULL_EDGE_W: { ulna: 1, digit5_1: 0.7, digit5_2: 0.1, digit5_3: 0.1, digit5_4: 0.1, digit4_1: 0.35, digit4_2: 0.15 },
   SCULL_WHITE_OFF: 0.2,                                              // 收回时白色朝向 −sg × Z × (d + sg × OFF × X)（垂直于体轴，见 poseWhale）
   SCULL_LIFT: new THREE.Vector3(0, 0.6, -0.8),                       // 推水时鳍尖微微抬向的方向：向后上方（左右相同）
   SCULL_PRESS: 0.4,                                                  // 鳍尖抬起的弯曲（推水中段最大，合计弧度；分摊到腕骨和第三指 8 节共 9 个关节）
@@ -984,7 +996,7 @@ const _sUp = new THREE.Vector3(), _sDn = new THREE.Vector3(), _sAx = new THREE.V
 const finLong = {}, finNorm = {};   // 静止姿势下胸鳍的长轴（腕骨 → 第三指第 6 节）和鳍面法线（世界坐标，finReach 里算）
 const _bn = new THREE.Vector3(), _bx = new THREE.Vector3();
 
-const _strokeAx = new THREE.Vector3(), _rf = new THREE.Vector3(), _ra = new THREE.Vector3(), _rb = new THREE.Vector3(), curlAx = new THREE.Vector3();
+const _eAx = new THREE.Vector3(), _strokeAx = new THREE.Vector3(), _rf = new THREE.Vector3(), _ra = new THREE.Vector3(), _rb = new THREE.Vector3(), curlAx = new THREE.Vector3();
 const TAIL_GAIN = 1.24;     // 游弋时摆尾幅度的放大倍数：尾尖上下各约 1.35 米（体长 13.6 米的 20% 峰峰值）
 let maneuverSum = 1;        // 机动弯曲在脊柱上的分配权重之和
 let twistSum = 1;           // 转弯时尾鳍附加翻转的分配权重之和
@@ -1077,7 +1089,7 @@ function poseWhale(st) {
     // 翻身时横着的胸鳍（lead）保持游动时的姿势，只被身体带着落后；划水的一侧让位给划水的姿势
     const lead = st.rollFin > 0 && sg === -st.rollSide;   // 向左翻（rollSide = 1）时右鳍
     const hum = byName[`humerus_${s}`], kR = lead ? 1 : 1 - st.rollFin;
-    let curl = 0, arc = 0, sway = 0, press = 0;
+    let curl = 0, arc = 0, sway = 0, press = 0, edge = 0;
     rot(hum, finAxis[s], (sg > 0 ? -edgeUp : edgeUp) * kR);
     rot(hum, AX_Z, sg * (spread + 0.22 * outer + 0.12 * effort + turnStroke + turnLift) * kR);
     // 翻身（与 whale_actions.py 的 roll 相同）：一侧胸鳍保持原来的姿势、被身体带着落后（横起来、微微弯曲），另一侧照手掌划水
@@ -1101,8 +1113,18 @@ function poseWhale(st) {
         _sUp.copy(ROLL.SCULL_UP); _sUp.x *= sg; _sDn.copy(ROLL.SCULL_DOWN); _sDn.x *= sg;
         _sAx.crossVectors(_sUp, _sDn).normalize();                       // 摆动的轴（手腕）
         _bd.copy(_sUp).applyAxisAngle(_sAx, p * Math.acos(THREE.MathUtils.clamp(_sUp.dot(_sDn), -1, 1)));   // 鳍的方向 d
+        _rb.copy(_sAx).multiplyScalar(sg);                               // 上沿一侧
+        _rb.crossVectors(_bd, _rb).normalize();
+        _bd.applyAxisAngle(_rb, ROLL.SCULL_LOOP * c);                    // 椭圆：收回时抬起、推水时压低
         // 白色一面的朝向：推水时 = 运动方向 A × d；收回时 = 朝身体、垂直于体轴；按 feather 绕 d 从前者转到后者（走最短的路）
         _wP.crossVectors(_sAx, _bd).normalize();
+        // 扭向后上方：白色（= wP）绕 d 转向 SCULL_BACK 垂直于 d 的部分
+        _bx.copy(ROLL.SCULL_BACK).addScaledVector(_bd, -ROLL.SCULL_BACK.dot(_bd));
+        if (_bx.lengthSq() > 1e-6) {
+          _bx.normalize();
+          const gam = Math.atan2(_wR.crossVectors(_wP, _bx).dot(_bd), _wP.dot(_bx));
+          _wP.applyAxisAngle(_bd, gam * ROLL.SCULL_TWIST * smooth(p, 0, ROLL.SCULL_TWIST_IN));
+        }
         _wR.copy(_bd).addScaledVector(AX_X, sg * ROLL.SCULL_WHITE_OFF);
         _wR.crossVectors(AX_Z, _wR).multiplyScalar(-sg);
         _wR.addScaledVector(_bd, -_wR.dot(_bd)).normalize();
@@ -1129,6 +1151,12 @@ function poseWhale(st) {
         // 力度 ((1 − cos) / 2)²：推水中段最大，收回时为 0
         curlAx.crossVectors(_bd, ROLL.SCULL_LIFT).normalize().applyQuaternion(_qT.invert());
         press = ROLL.SCULL_PRESS * st.rollFin * ((1 - c) / 2) ** 2 / 9;
+        // 上沿领先：绕摆动轴弯（按肱骨现在完整的转动换回静止姿势的方向；拧转可达 70°，不能忽略）
+        const x = 2 * p - 1, e1 = ROLL.SCULL_EDGE_END;
+        edge = ROLL.SCULL_EDGE * st.rollFin * ((e1 + 1) / 2 * x + (e1 - 1) / 2 * x * x);
+        _dq.copy(u.parentRestWorldQuat).multiply(hum.quaternion).multiply(_iq.copy(u.restQuat).invert()).multiply(_iq.copy(u.parentRestWorldQuat).invert());
+        _eAx.copy(_sAx).applyQuaternion(_dq.invert());
+        rot(byName[`ulna_${s}`], _eAx, edge * ROLL.SCULL_EDGE_W.ulna);
       }
     }
     for (const b of finParts[s]) {
@@ -1137,6 +1165,7 @@ function poseWhale(st) {
       rot(b, AX_Z, sg * st.fold / 6 + arc * b.userData.arcW + (sway && sway * smooth(f, 0.6, 1) * Math.sin(st.tipPhase - ROLL.TIP_LAG * f)));
       if (curl) rot(b, curlAx, curl / 6);
       if (press) rot(b, curlAx, press);
+      if (edge) { const k = ROLL.SCULL_EDGE_W[b.name.slice(0, -2)]; if (k) rot(b, _eAx, edge * k); }
     }
   }
   if (st.sleep > 0 && st.twitch >= 0) applyTwitch(bones, st.twitch, st.twitchX, st.sleep * st.twitchSize);

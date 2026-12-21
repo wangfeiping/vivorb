@@ -225,6 +225,13 @@ ROLL_SCULL_DOWN = (0.15, -0.45, -0.88)   # 推水结束：贴着身体朝后、�
 ROLL_SCULL_FEATHER_W = 0.55              # 侧过来 feather = smootherstep((cos − m + W) / 2W)，推水时 0、收回时 1
 ROLL_SCULL_FEATHER_LAG = 0.4             # m = −(LAG × (1 + sin) + LEAD × (1 − sin)) / 2：开始推水时推迟一点
 ROLL_SCULL_FEATHER_LEAD = 0.6            # 推水快结束时提前一点
+ROLL_SCULL_LOOP = 0.3                    # 鳍尖走扁椭圆、折返不停顿：d 朝上沿一侧（mg × A）偏 LOOP × cos(scull)：收回时抬起、推水时压低
+ROLL_SCULL_TWIST = 0.8                   # 推水时鳍面绕长轴扭向后上方（增加向后推水的面积）：白色从正对运动方向转向 BACK 垂直于 d 的部分，
+ROLL_SCULL_TWIST_IN = 0.5                # 转过夹角的 TWIST × smoothstep(0, TWIST_IN, p)：推水开始时不扭，前半程逐渐扭到位
+ROLL_SCULL_BACK = (0.0, 0.5, -1.0)       # 向后、略朝上（glTF 坐标，左右相同）
+ROLL_SCULL_EDGE = 0.5                    # 上沿领先：上沿一侧（尺骨、第 V 指，第 IV 指一半）绕摆动轴额外弯 EDGE × f(2p − 1)
+ROLL_SCULL_EDGE_END = 0.3                # f(−1) = −1、f(1) = EDGE_END（二次式）：推水开始时弯向起点那边，结束时弯向终点那边（终点贴着身体，弯得少）
+ROLL_SCULL_EDGE_W = {'ulna': 1, 'digit5_1': 0.7, 'digit5_2': 0.1, 'digit5_3': 0.1, 'digit5_4': 0.1, 'digit4_1': 0.35, 'digit4_2': 0.15}
 ROLL_SCULL_WHITE_OFF = 0.2               # 收回时白色朝向 −mg × 体轴 × (d + mg × OFF × X)
 ROLL_SCULL_LIFT = (0.0, 0.6, -0.8)       # 推水时鳍尖微微抬向的方向：向后上方（左右相同）
 ROLL_SCULL_PRESS = 0.4                   # 鳍尖抬起的弯曲（推水中段最大，合计弧度；分摊到腕骨和第三指 8 节共 9 个关节）
@@ -305,6 +312,7 @@ def roll(t, ctx):
         curl = None
         arc = sway = 0.0
         press = None
+        edge = None
         if lead:
             # 横着的胸鳍不主动动作，保持游动时的姿势（张开 0.1）：身体翻动时被水拖住、跟不上，被带得横起来并微微弯曲
             # （与 whale.html 相同）。身体绕 Y 转 +ROLL_SIDE，鳍就相对身体转 −ROLL_SIDE（whale.html 的角度取反：Blender 的 Y = glTF 的 −Z）：
@@ -328,8 +336,15 @@ def roll(t, ctx):
             s_dn = gl_to_b(mg * ROLL_SCULL_DOWN[0], ROLL_SCULL_DOWN[1], ROLL_SCULL_DOWN[2]).normalized()
             s_ax = s_up.cross(s_dn).normalized()                     # 摆动的轴（手腕）
             dd = Quaternion(s_ax, p * math.acos(max(-1.0, min(1.0, s_up.dot(s_dn))))) @ s_up   # 鳍的方向 d
+            dd = Quaternion(dd.cross(mg * s_ax).normalized(), ROLL_SCULL_LOOP * c) @ dd     # 椭圆：收回时抬起、推水时压低
             # 白色一面的朝向：推水时 = 运动方向 A × d；收回时 = 朝身体、垂直于体轴（glTF 的 Z 在 Blender 里是 −Y）
             w_p = s_ax.cross(dd).normalized()
+            bk = gl_to_b(*ROLL_SCULL_BACK).normalized()                 # 扭向后上方：白色（= w_p）绕 d 转向 BACK 垂直于 d 的部分
+            bk = bk - bk.dot(dd) * dd
+            if bk.length > 1e-3:
+                bk.normalize()
+                gam = math.atan2(w_p.cross(bk).dot(dd), w_p.dot(bk))
+                w_p = Quaternion(dd, gam * ROLL_SCULL_TWIST * smoothstep(0, ROLL_SCULL_TWIST_IN, p)) @ w_p
             w_r = -mg * Vector((0.0, -1.0, 0.0)).cross(dd + mg * ROLL_SCULL_WHITE_OFF * Vector((1.0, 0.0, 0.0)))
             w_r = (w_r - w_r.dot(dd) * dd).normalized()
             fm = -(ROLL_SCULL_FEATHER_LAG * (1 + sn) + ROLL_SCULL_FEATHER_LEAD * (1 - sn)) / 2
@@ -356,12 +371,23 @@ def roll(t, ctx):
             lift = gl_to_b(*ROLL_SCULL_LIFT).normalized()
             k = ctx['fin_blade'][s][1].rotation_difference(dd).inverted() @ dd.cross(lift).normalized()
             press = (k, ROLL_SCULL_PRESS * env * ((1 - c) / 2) ** 2 / 9)
+            # 上沿领先：绕摆动轴弯（按肱骨现在完整的转动换回静止姿势的方向）
+            x = 2 * p - 1
+            e = ROLL_SCULL_EDGE * env * ((ROLL_SCULL_EDGE_END + 1) / 2 * x + (ROLL_SCULL_EDGE_END - 1) / 2 * x * x)
+            dq = Quaternion()
+            for axis, ang in lst:
+                dq = Quaternion(axis.normalized(), ang) @ dq
+            edge = ((dq.inverted() @ s_ax).normalized(), e)
+            rots[f'ulna_{s}'] = [(edge[0], e * ROLL_SCULL_EDGE_W['ulna'])]
         rots[f'humerus_{s}'] = lst
         for name in ctx['fin_parts'][s]:
             f = fin_reach(name)
             # 鳍尖摆动只在每根指头的最后几节
             a = sg * fold / 6 + arc * ctx['fin_arc_w'][name] + sway * smoothstep(0.6, 1, f) * math.sin(tip - ROLL_TIP_LAG * f)
             rots[name] = [(AX_Y, a)] + ([curl] if curl else []) + ([press] if not lead else [])
+            k = ROLL_SCULL_EDGE_W.get(name[:-2]) if edge else None
+            if k:
+                rots[name].append((edge[0], edge[1] * k))
     return body, rots
 
 
